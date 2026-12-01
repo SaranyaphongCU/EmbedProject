@@ -94,7 +94,11 @@ export function Shelf() {
       )}
 
       <div className="shelf">
-        {ready && list.length === 0 && <p className="empty">ไม่พบหนังสือบนชั้น ลองกดแสกน</p>}
+        {ready && list.length === 0 && (
+          <div className="shelf-empty" role="status">
+            <h2>ชั้นหนังสือว่าง</h2>
+          </div>
+        )}
         {list.map((b, i) => {
           const active = busy?.kind === "pick" && busy.id === b.id;
           const newGroup = sortBy === "category" && (i === 0 || list[i - 1].type !== b.type);

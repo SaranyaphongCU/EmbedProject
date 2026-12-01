@@ -17,19 +17,23 @@ Production check: `npm run build` then `npm start`. Needs Node 18.18 or newer.
 2. In Vercel choose **Add New → Project**, import the repository. Vercel detects Next.js; keep the defaults (no environment variables are needed).
 3. Click **Deploy**.
 
-The build downloads the Sarabun font from Google Fonts, so the build machine needs internet access (Vercel has it).
+The build downloads the Athiti font from Google Fonts, so the build machine needs internet access (Vercel has it).
 
 ## Files
 
 | Path | Purpose |
 |---|---|
-| `app/layout.tsx` | Page shell: Sarabun font, header, shared state provider |
+| `app/layout.tsx` | Page shell: Athiti font, header, shared state provider |
 | `app/page.tsx` | Shelf page (`/`) |
 | `app/dashboard/page.tsx` | Dashboard page (`/dashboard`) |
 | `app/globals.css` | Library theme: light brown tones, wooden planks, catalog cards |
 | `components/ShelfProvider.tsx` | State: books, pick log, settings, busy lock, import/export, `localStorage` |
 | `components/Shelf.tsx` | Sorting, scan, pick buttons, settings panel |
 | `components/Dashboard.tsx` | Statistics: most picked books, genres read |
+| `components/SensorProvider.tsx` | Sensor readings, alert detection, pop-ups and alert history (runs on every page) |
+| `components/SensorPanel.tsx` | Temperature and humidity panel at the top of the Dashboard (thermometer, droplet, alerts) |
+| `components/Toasts.tsx` | Pop-up alert messages |
+| `lib/sensors.ts` | Sensor list, safe ranges, alert rules, Thai messages and the simulator |
 | `lib/books.ts` | Book validation (`normalizeBooks`), sorting, pick counts |
 | `lib/api.ts` | The only code that talks to the shelf (test and real mode) |
 
@@ -38,6 +42,14 @@ The build downloads the Sarabun font from Google Fonts, so the build machine nee
 - Shelf page: sort by title (default), left to right (slot), or category. Each book shows cover, title, author, type and genre.
 - **แสกน** button sends a scan command. **เลือกเล่มนี้** sends a pick command; while a job runs, every select button and the scan button are disabled.
 - Dashboard: most picked books, and which genres or book types have been read (click a genre to see its books). Statistics are stored in the browser (`localStorage`) and can be cleared. The shelf starts empty: press **แสกน** to load the books.
+
+## Temperature and humidity panel
+
+The top of the Dashboard shows the shelf's two sensors, one temperature sensor and one humidity sensor, each judged and shown on its own: a thermometer whose mercury rises and falls on a 10-45 °C scale (safe 20-28 °C shaded) and a droplet that fills to the humidity %.
+
+- **Alerts** (Thai, with a suggested action): warning outside 20-28 °C / 40-60 %, danger below 16 or above 32 °C and below 30 or above 70 %, offline after 5 minutes without a reading. They appear as a banner in the panel, a pop-up on any page when a sensor gets worse, a red count badge on the Dashboard link, and a history of the last 10 events (kept in the browser).
+- **Simulated data:** while `USE_SIMULATED_SENSORS` in `lib/sensors.ts` is `true`, readings are made up (a new one every 3 seconds) and each sensor has demo buttons (ร้อนเกิน or ชื้นเกิน, ออฟไลน์, ปกติ) so the alerts can be shown.
+- **Real sensors:** set `USE_SIMULATED_SENSORS` to `false` and fill in `fetchReadings()` in `lib/sensors.ts` to return `[{ sensorId: "temp", value, at }, { sensorId: "humidity", value, at }]` (`value` in °C or %, `at` in milliseconds). Until it does, both sensors show as offline. Sensor names, safe ranges and the offline time are in the same file.
 
 ## Import and export
 

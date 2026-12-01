@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
-import { Sarabun } from "next/font/google";
+import { Athiti } from "next/font/google";
 import { Header } from "@/components/Header";
+import { SensorProvider } from "@/components/SensorProvider";
 import { ShelfProvider } from "@/components/ShelfProvider";
+import { Toasts } from "@/components/Toasts";
 import "./globals.css";
 
-const sarabun = Sarabun({
+// The one font used everywhere. It has Thai letters (MedievalSharp and Winky Rough do not).
+const athiti = Athiti({
   subsets: ["thai", "latin"],
   weight: ["400", "500", "600", "700"],
   display: "swap",
-  variable: "--font-sarabun",
+  variable: "--font-athiti",
 });
 
 export const metadata: Metadata = {
@@ -18,11 +21,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="th" className={sarabun.variable}>
+    <html lang="th" className={athiti.variable}>
       <body>
         <ShelfProvider>
-          <Header />
-          <main>{children}</main>
+          <SensorProvider>
+            <Header />
+            <Toasts />
+            <main>{children}</main>
+          </SensorProvider>
         </ShelfProvider>
       </body>
     </html>

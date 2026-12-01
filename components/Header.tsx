@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useSensors } from "./SensorProvider";
 
 export function Header() {
   const path = usePathname();
+  const { alertCount } = useSensors();
   return (
     <header className="sign">
       <div className="sign-in">
@@ -27,6 +29,11 @@ export function Header() {
           </Link>
           <Link href="/dashboard" aria-current={path === "/dashboard" ? "page" : undefined}>
             Dashboard
+            {alertCount > 0 && (
+              <span className="badge" role="status" aria-label={`มีเซนเซอร์แจ้งเตือน ${alertCount} ตัว`}>
+                {alertCount}
+              </span>
+            )}
           </Link>
         </nav>
       </div>

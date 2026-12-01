@@ -13,10 +13,10 @@
   --green: #4f6b54;
   --green-soft: #dfe8dc;
   --danger: #a4432f;
-  /* --font-sarabun is set by next/font on <html> (see app/layout.tsx) */
-  --font-d: var(--font-sarabun), 'Sarabun', system-ui, sans-serif;
-  --font-b: var(--font-sarabun), 'Sarabun', system-ui, sans-serif;
-  --font-m: var(--font-sarabun), 'Sarabun', system-ui, sans-serif;
+  /* --font-athiti is set by next/font on <html> (see app/layout.tsx); all three roles use the same font */
+  --font-d: var(--font-athiti), 'Athiti', system-ui, sans-serif;
+  --font-b: var(--font-athiti), 'Athiti', system-ui, sans-serif;
+  --font-m: var(--font-athiti), 'Athiti', system-ui, sans-serif;
   color-scheme: light;
 }
 
@@ -200,3 +200,83 @@ main { max-width: 1100px; margin: 0 auto; padding: 22px max(16px, env(safe-area-
 .edit-form .hint { color: var(--muted); font-size: 14px; margin: 0; overflow-wrap: anywhere; }
 .edit-error { color: var(--danger); margin: 0; font-weight: 600; }
 .edit-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+/* ---------- sensors: temperature and humidity ---------- */
+/* one colour per level; cards, chips, alerts and the badge all read --lv */
+.lv-ok { --lv: var(--green); }
+.lv-warn { --lv: #b7791f; }
+.lv-danger { --lv: var(--danger); }
+.lv-offline { --lv: #8a7a68; }
+
+.sensors { margin-bottom: 26px; background: var(--card); border: 3px solid var(--wood); border-radius: 12px; box-shadow: 0 4px 0 var(--wood-light); padding-bottom: 18px; overflow: hidden; }
+.sensors-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 18px; background: linear-gradient(180deg, #8b5e3a, #6f4a2b); border-bottom: 4px solid #4e3320; color: #fff6e6; }
+.sensors-head h2 { font-size: 21px; }
+.sensors-head p { margin: 0; font-size: 14px; color: #ecd7b8; }
+.sim-badge { background: #f4e3bd; color: var(--wood-dark); border: 2px solid var(--brass); border-radius: 4px; padding: 2px 12px 0; font-weight: 700; font-size: 14px; }
+
+.sensor-alerts { list-style: none; margin: 14px 18px 0; padding: 0; display: grid; gap: 8px; }
+.sensor-alerts li { border-left: 6px solid var(--lv); border-radius: 6px; padding: 8px 12px; background: color-mix(in srgb, var(--lv) 13%, #fff); overflow-wrap: anywhere; }
+.sensor-alerts li b { color: var(--lv); }
+
+.sensor-grid { padding: 16px 18px 0; }
+.sensor-card { display: grid; gap: 8px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-top: 6px solid var(--lv); border-radius: 4px; box-shadow: 0 2px 0 var(--wood-light); }
+.chip { background: var(--lv); color: #fff; border-radius: 999px; padding: 1px 12px 0; font-weight: 700; font-size: 13px; line-height: 1.7; white-space: nowrap; }
+.gauges { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 12px 8px; }
+.gauge { margin: 0; display: grid; justify-items: center; align-content: start; gap: 6px; padding: 0 8px; }
+.gauge + .gauge { border-left: 1px dashed var(--wood-light); }
+.gauge-head { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.gauge-head h3 { font-size: 18px; }
+.gauge-value { margin: 0; font-size: 15px; color: var(--muted); }
+.gauge-value b { font: 700 28px/1 var(--font-d); color: var(--lv); }
+.gauge .ago { text-align: center; }
+.gauge .demo { justify-content: center; }
+/* both gauges are drawn at the same height, so the two halves of the card match */
+.thermo, .drop { height: clamp(170px, 30vw, 230px); width: auto; max-width: 100%; }
+.ago { margin: 0; font-size: 14px; color: var(--muted); }
+.demo { display: flex; gap: 6px; flex-wrap: wrap; border-top: 1px dashed var(--wood-light); padding-top: 8px; }
+.demo button { min-height: 36px; padding: 2px 12px; font-size: 14px; border: 1.5px solid var(--wood); border-radius: 6px; background: var(--card); color: var(--wood-dark); }
+.demo button:hover { background: var(--wood); color: #fff8ea; }
+
+/* thermometer and droplet: glass, mercury and water */
+.thermo-glass { fill: #fffaf0; stroke: var(--wood-dark); stroke-width: 2.5; }
+.thermo-safe { fill: rgb(79 107 84 / .25); }
+.thermo-tick { stroke: var(--wood-dark); stroke-width: 1.5; }
+.thermo-label { fill: var(--muted); font: 600 9px var(--font-m); }
+.thermo-mercury { fill: #b3382c; }
+.lv-offline .thermo-mercury { fill: #a79b8c; }
+.thermo-col, .drop-water { transform-box: fill-box; transform-origin: 50% 100%; transition: transform .9s cubic-bezier(.4, 0, .2, 1); }
+.drop-glass { fill: #fffaf0; }
+.drop-water { fill: #4f86a8; opacity: .9; }
+.lv-offline .drop-water { fill: #a79b8c; }
+.drop-outline { fill: none; stroke: var(--wood-dark); stroke-width: 3px; vector-effect: non-scaling-stroke; } /* the droplet is drawn big, so keep its outline as thin as the thermometer's */
+
+.alert-history { margin: 16px 18px 0; padding-top: 12px; border-top: 2px dotted var(--wood-light); }
+.alert-history h3 { font-size: 17px; margin-bottom: 8px; }
+.alert-history ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.alert-history li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 15px; border-bottom: 1px dotted var(--wood-light); padding-bottom: 6px; }
+.alert-history li time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.alert-history li span:last-child { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.alert-history .empty { padding: 4px 0; text-align: left; }
+
+/* header badge and pop-up alerts */
+nav a .badge { display: inline-grid; place-items: center; min-width: 22px; height: 22px; margin-left: 8px; padding: 0 6px; border-radius: 11px; background: var(--danger); color: #fff; font: 700 13px/1 var(--font-m); }
+.toasts { position: fixed; top: 84px; right: 16px; z-index: 50; display: grid; gap: 10px; width: min(380px, calc(100vw - 32px)); }
+.toast { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-left: 6px solid var(--lv); border-radius: 6px; box-shadow: 0 4px 10px rgb(60 35 15 / .25); }
+.toast b { color: var(--lv); }
+.toast p { margin: 2px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.toast button { flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; font-size: 22px; line-height: 1; color: var(--muted); }
+.toast button:hover { background: var(--paper-2); color: var(--ink); }
+
+@media (max-width: 520px) {
+  .toasts { top: auto; bottom: 12px; } /* on a phone the top is the menu, so pop-ups go to the bottom */
+  .sensors-head h2 { font-size: 19px; }
+  .gauge-value b { font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { .thermo-col, .drop-water { transition: none; } }
+
+/* ---------- empty shelf: the wooden case with its plank, and a big message ---------- */
+.shelf-empty { grid-column: 1 / -1; position: relative; min-height: 320px; display: grid; place-items: center; margin-bottom: 24px; padding: 28px 24px 64px; border: 16px solid #8b5e3a; border-bottom: 0; border-radius: 8px 8px 0 0; background: repeating-linear-gradient(90deg, rgb(111 74 43 / .07) 0 2px, transparent 2px 28px), linear-gradient(180deg, #ecdcc0, #e2cba7); box-shadow: inset 0 10px 16px rgb(60 35 15 / .25); }
+/* same plank as under the books, spanning the whole width of the case */
+.shelf-empty::after { content: ""; position: absolute; left: -16px; right: -16px; bottom: 0; height: 24px; background: linear-gradient(180deg, #c19766, #a9784a 55%, #8b5e3a); border-top: 2px solid #d9b98e; box-shadow: 0 4px 0 #5c3b22; }
+.shelf-empty h2 { margin: 0; font-family: var(--font-d); font-weight: 400; font-size: clamp(24px, 4vw, 36px); line-height: 1.3; text-align: center; color: var(--wood-dark); text-shadow: 0 2px 0 rgb(255 248 234 / .75); }
+@media (max-width: 520px) { .shelf-empty { min-height: 260px; padding-bottom: 56px; } }
