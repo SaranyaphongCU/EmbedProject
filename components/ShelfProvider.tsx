@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { shelfApi } from "@/lib/api";
 import { applyEdits, checkEdit, editKey, expandLegacyEdits, normalizeBooks, normalizeEdits, stripEditMeta } from "@/lib/books";
+import { notifyScan } from "@/lib/notify";
 import type { Book, BookEdit, Busy, LogEntry, Settings, SortBy, Status } from "@/lib/types";
 
 // ---------- storage (every access guarded: it can throw or come back empty) ----------
@@ -156,6 +157,18 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
             count = scanned.length;
           }
           setStatus({ text: `แสกนเสร็จแล้ว พบหนังสือ ${count} เล่ม` });
+
+          // Tell Discord which books were just scanned (real scans only: test mode returns no list). It runs on its
+          // own, so a slow or failing Discord never keeps the buttons locked.
+          if (res && res.books !== undefined && scanned.length) {
+            const titles = applyEdits(scanned, editsRef.current).map((b) => b.title); // the names the user sees
+            void notifyScan(titles).then((result) => {
+              if (result !== "sent" && result !== "error") return; // not set up, or sent a moment ago: stay quiet
+              const note = result === "sent" ? " · ส่งแจ้งเตือน Discord แล้ว" : " · ส่งแจ้งเตือน Discord ไม่สำเร็จ";
+              // only add the note if the status line still shows this scan
+              setStatus((s) => (s && s.text.startsWith("แสกนเสร็จแล้ว") && !s.text.includes("Discord") ? { ...s, text: s.text + note } : s));
+            });
+          }
         }
       })
       .catch((e: unknown) => {

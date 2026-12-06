@@ -51,6 +51,15 @@ The top of the Dashboard shows the shelf's two sensors, one temperature sensor a
 - **Simulated data:** while `USE_SIMULATED_SENSORS` in `lib/sensors.ts` is `true`, readings are made up (a new one every 3 seconds) and each sensor has demo buttons (ร้อนเกิน or ชื้นเกิน, ออฟไลน์, ปกติ) so the alerts can be shown.
 - **Real sensors:** set `USE_SIMULATED_SENSORS` to `false` and fill in `fetchReadings()` in `lib/sensors.ts` to return `[{ sensorId: "temp", value, at }, { sensorId: "humidity", value, at }]` (`value` in °C or %, `at` in milliseconds). Until it does, both sensors show as offline. Sensor names, safe ranges and the offline time are in the same file.
 
+## Discord notification
+
+When someone presses **แสกน** and the shelf returns its books, the site posts "scan finished, N books" and the numbered list of titles to a Discord channel. It sends nothing in test mode, when the scan finds no books, or when Discord is not set up.
+
+1. In Discord: channel settings → Integrations → Webhooks → New Webhook → **Copy Webhook URL**.
+2. Put it in an environment variable named `DISCORD_WEBHOOK_URL`: in `.env.local` for your computer (copy `.env.example`), and in Vercel under Project Settings → Environment Variables for the deployed site. Redeploy after adding it.
+
+Details: the browser calls `POST /api/notify-scan` on our own server (`app/api/notify-scan/route.ts`), which posts to Discord, so the webhook address never reaches the browser. The list is cut to fit one Discord message (2000 characters), titles are escaped so they cannot ping anyone or add links, only the site's own pages may call the route, and it sends at most one message every 5 seconds. The webhook address is a secret: never commit it. If it leaks, delete the webhook in Discord and make a new one.
+
 ## Import and export
 
 In **ตั้งค่า**, **ส่งออกข้อมูล** downloads `magicshelf-data.json` and **นำเข้าข้อมูล** loads one. Format:

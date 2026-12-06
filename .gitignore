@@ -21,6 +21,7 @@ next-env.d.ts
 # Secrets and local config (for when the ESP32 and backend arrive)
 .env
 .env.*
+!.env.example
 secrets.h
 firmware/src/secrets.h
 firmware/.pio/
