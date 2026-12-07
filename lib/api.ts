@@ -155,5 +155,6 @@ export function shelfApi(settings: Settings) {
   return {
     pick: (b: Book) => pickBook(b),
     scan: () => scanAndFetchBooks(),
+    fetchBooks: () => fetchBooks(),
   };
 }
