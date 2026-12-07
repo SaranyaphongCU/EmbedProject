@@ -1,5 +1,7 @@
 import type { Book, Settings } from "./types";
 
+export const DEFAULT_API_BASE = "https://script.google.com/macros/s/AKfycbwUTfLWiSOpoexiBEPcy8OBG8EnYU28h0krA70qm-HYLkpANWjU6Jvtf9e0a_V4QRzO/exec";
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 type ScanReply = { books?: Book[] };
