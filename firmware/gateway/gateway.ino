@@ -80,6 +80,32 @@ struct BackendCommands {
 static QueueHandle_t rawQueue;
 static QueueHandle_t telemetryQueue;
 static SemaphoreHandle_t netMutex;
+
+// Who holds the network lock and since when, so a stalled task can say who it is waiting for.
+static const char *volatile netHolder = "none";
+static volatile uint32_t netHolderSince = 0;
+
+static bool netLock(const char *who, uint32_t timeoutMs) {
+  uint32_t t0 = millis();
+  while (millis() - t0 < timeoutMs) {
+    if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+      netHolder = who;
+      netHolderSince = millis();
+      return true;
+    }
+    uint32_t waited = millis() - t0;
+    if (waited >= 3000 && (waited / 1000) % 5 == 3) {
+      Serial.printf("[NET] %s waiting %lu ms for the net lock, held by %s for %lu ms\n", who,
+                    (unsigned long)waited, netHolder, (unsigned long)(millis() - netHolderSince));
+    }
+  }
+  return false;
+}
+
+static void netUnlock() {
+  netHolder = "none";
+  xSemaphoreGive(netMutex);
+}
 static MsSeqTracker seqTracker;
 
 static volatile bool timeReady = false;
@@ -360,9 +386,9 @@ static void taskSheets(void *) {
     // and only send a batch once a minute.
     vTaskDelayUntil(&last, pdMS_TO_TICKS(1000));
     if (!timeReady) continue;
-    if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
+    if (netLock("sheets-ready", 2000)) {
       sheetsReady = GSheet.ready();
-      xSemaphoreGive(netMutex);
+      netUnlock();
     }
     if ((TickType_t)(xTaskGetTickCount() - lastBatch) < pdMS_TO_TICKS(60000)) continue;
     lastBatch = xTaskGetTickCount();
@@ -374,7 +400,7 @@ static void taskSheets(void *) {
     }
     if (pendingCount == 0) continue;
 
-    if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(30000)) != pdTRUE) continue;
+    if (!netLock("sheets-append", 30000)) continue;
     bool ok = false;
     if (sheetsReady && GSheet.ready()) {
       FirebaseJson response, valueRange;
@@ -383,7 +409,7 @@ static void taskSheets(void *) {
       ok = GSheet.values.append(&response, spreadsheetId, "RawSensors!A2", &valueRange);
       if (!ok) Serial.println(GSheet.errorReason());
     }
-    xSemaphoreGive(netMutex);
+    netUnlock();
 
     if (ok) {
       statRowsSent += pendingCount;
@@ -402,9 +428,9 @@ static void taskBackend(void *) {
     vTaskDelayUntil(&last, pdMS_TO_TICKS(5000));
 
     BackendCommands cmds;
-    if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(15000)) == pdTRUE) {
+    if (netLock("backend", 15000)) {
       pollBackendCommands(cmds);
-      xSemaphoreGive(netMutex);
+      netUnlock();
     }
 
     if (cmds.hasCommand) {
@@ -428,13 +454,13 @@ static void taskCamera(void *) {
                   (unsigned)snapshotMgr.frameSize(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
     for (int attempt = 1; attempt <= 3 && !uploaded; attempt++) {
       uint32_t waitStart = millis();
-      if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(30000)) != pdTRUE) {
+      if (!netLock("camera", 30000)) {
         Serial.printf("[SNAP] attempt %d: net mutex not free after 30 s (sheets/backend holding it?)\n", attempt);
         continue;
       }
       Serial.printf("[SNAP] attempt %d: got net mutex after %lu ms\n", attempt, (unsigned long)(millis() - waitStart));
       uploaded = snapshotMgr.uploadToDrive();
-      xSemaphoreGive(netMutex);
+      netUnlock();
       Serial.printf("[SNAP] Drive upload attempt %d %s (%u bytes)\n", attempt,
                     uploaded ? "OK" : "FAILED", (unsigned)snapshotMgr.frameSize());
       if (!uploaded) vTaskDelay(pdMS_TO_TICKS(2000));
