@@ -98,10 +98,10 @@ https://chula-my.sharepoint.com/:w:/g/personal/6833250021_student_chula_ac_th/IQ
 https://www.figma.com/board/K1TDwxT7dEvm3U4zc4eVpt/block-diagram?node-id=0-1&t=i7d8sqzXevCzcbi3-1
 
   - Presentation
-https://canva.link/y6rz0tkhr1equu7
+https://canva.link/zgio7s5djbs60s8
 
   - Sensor Log
-https://docs.google.com/document/d/1eBUKyIknXkPH_oJqtiS-Vm4aKlzjjkmrdMn4oYDUgSw/edit?tab=t.0#heading=h.dj55gg8joqnl
+https://docs.google.com/spreadsheets/d/1PeHPeMFCSCHCHpCtRxtwfNtNr5JRDNNSt9NN3mQpKbM/edit?usp=sharing
 
   - Image Drive
 https://drive.google.com/drive/folders/1M-RvyCgaBdAJKnalOveZMLejE-1Ahl7R
