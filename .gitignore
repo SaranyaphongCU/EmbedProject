@@ -1,0 +1,27 @@
+# Claude Code local files
+.claude/
+.agents/
+skills-lock.json
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Dependencies and build output
+node_modules/
+dist/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.vercel/
+
+# Secrets and local config (for when the ESP32 and backend arrive)
+.env
+.env.*
+!.env.example
+secrets.h
+firmware/src/secrets.h
+firmware/.pio/
