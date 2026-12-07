@@ -386,7 +386,9 @@ static void taskSheets(void *) {
     // and only send a batch once a minute.
     vTaskDelayUntil(&last, pdMS_TO_TICKS(1000));
     if (!timeReady) continue;
-    if (netLock("sheets-ready", 2000)) {
+    // A captured frame waiting for Drive gets the lock first: these polls (priority 3) would otherwise
+    // keep retaking it and starve the camera task (priority 2).
+    if (!snapshotMgr.hasFrame() && netLock("sheets-ready", 2000)) {
       sheetsReady = GSheet.ready();
       netUnlock();
     }
@@ -428,7 +430,7 @@ static void taskBackend(void *) {
     vTaskDelayUntil(&last, pdMS_TO_TICKS(5000));
 
     BackendCommands cmds;
-    if (netLock("backend", 15000)) {
+    if (!snapshotMgr.hasFrame() && netLock("backend", 15000)) {
       pollBackendCommands(cmds);
       netUnlock();
     }
