@@ -40,6 +40,8 @@
 #include "secrets.h"  // copy secrets.h.example -> secrets.h and fill it in
 #include "protocol.h"
 #include "command_parse.h"
+#include <AccelStepper.h>  // library: AccelStepper
+#include <ESP32Servo.h>    // library: ESP32Servo
 #include "capture.cpp"
 
 #include <ESP_Google_Sheet_Client.h>
@@ -71,6 +73,25 @@ struct RawFrame {
   uint8_t len;
   uint8_t data[MS_FRAME_SIZE];
 };
+
+// ---- Motor: stepper rail (DRV8825) + book-pusher servo ----------------------------------
+// Stepper pins, DRV8825 settings and speeds come from the verified motor test on main
+// (stepper_motor.ino). The servo was on GPIO6 in the reference sketch, but GPIO6 is the stepper
+// DIR pin there, so the servo moved to GPIO4. Rail geometry (GT2 20T, 1/16 microstep) from the reference.
+#define MOTOR_STEP_PIN 5
+#define MOTOR_DIR_PIN 6
+#define MOTOR_EN_PIN 7   // DRV8825 ENABLE, active LOW
+#define SERVO_PIN 4
+static const float RAIL_WIDTH_MM = 300.0f;   // usable travel
+static const float STEPS_PER_MM = 80.0f;     // (200 steps * 16) / (20 teeth * 2 mm)
+static const float MOTOR_MAX_SPEED = 1600.0f;  // steps/s (value from the motor test; 8000 was the reference's)
+static const float MOTOR_ACCEL = 800.0f;       // steps/s^2
+static const int SERVO_REST_ANGLE = 140;
+static const int SERVO_PUSH_ANGLE = 20;
+
+static AccelStepper stepper(AccelStepper::DRIVER, MOTOR_STEP_PIN, MOTOR_DIR_PIN);
+static Servo bookServo;
+static QueueHandle_t motorQueue;  // one pending move (percent); extra commands are refused
 
 static QueueHandle_t rawQueue;
 static QueueHandle_t telemetryQueue;
@@ -107,7 +128,7 @@ static volatile bool timeReady = false;
 static volatile uint32_t statRxFrames = 0, statBadFrames = 0, statRawDropped = 0;
 static volatile uint32_t statQueueDropped = 0, statDuplicates = 0, statRowsSent = 0, statSheetFailures = 0;
 
-static TaskHandle_t hDecode, hSheets, hBackend, hCamera, hWeb, hMonitor;
+static TaskHandle_t hDecode, hSheets, hBackend, hCamera, hWeb, hMonitor, hMotor;
 
 WebServer gwServer(8080);
 
@@ -342,10 +363,26 @@ static bool fetchCommandJson(String &payload) {
   return true;
 }
 
-// Movement hook. The motor/servo code lives in the other gateway sketch (branch main) and is
-// not merged into this one yet, so for now the command is only logged.
+static void setupMotor() {
+  stepper.setEnablePin(MOTOR_EN_PIN);
+  stepper.setPinsInverted(false, false, true);  // enable pin active LOW
+  stepper.setMinPulseWidth(5);                  // DRV8825 needs >= 1.9 us; 5 us as in the motor test
+  stepper.setMaxSpeed(MOTOR_MAX_SPEED);
+  stepper.setAcceleration(MOTOR_ACCEL);
+  stepper.setCurrentPosition(0);                // the carriage must be at the home end at power-up
+  stepper.enableOutputs();
+  bookServo.attach(SERVO_PIN);
+  bookServo.write(SERVO_REST_ANGLE);
+  motorQueue = xQueueCreate(1, sizeof(float));
+}
+
+// Called from the command task: hands the move to the motor task and returns at once.
 static void onMoveCommand(float percent) {
-  Serial.printf("[CMD] move -> %.1f %% (not forwarded: no motor in this build)\n", percent);
+  if (xQueueSend(motorQueue, &percent, 0) == pdTRUE) {
+    Serial.printf("[CMD] move -> %.1f %% queued for the motor\n", percent);
+  } else {
+    Serial.printf("[CMD] move -> %.1f %% dropped: the motor is still busy with the previous move\n", percent);
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -475,6 +512,42 @@ static void taskBackend(void *) {
   }
 }
 
+// AccelStepper needs run() called far more often than once per millisecond, so a move is a
+// busy loop. It gives the CPU back for one tick every 20 ms so lower-priority tasks still run.
+static void motorMoveTo(long target) {
+  stepper.moveTo(target);
+  uint32_t burstStart = millis();
+  while (stepper.distanceToGo() != 0) {
+    stepper.run();
+    if (millis() - burstStart >= 20) {
+      vTaskDelay(1);
+      burstStart = millis();
+    }
+  }
+}
+
+// Move to the book, push it out with the servo, return to the start (the reference sequence).
+static void taskMotor(void *) {
+  for (;;) {
+    float percent = 0.0f;
+    if (xQueueReceive(motorQueue, &percent, portMAX_DELAY) != pdTRUE) continue;
+
+    long steps = ms_percent_to_steps(percent, RAIL_WIDTH_MM, STEPS_PER_MM);
+    Serial.printf("[MOTOR] %.1f %% -> %ld steps (%.1f mm)\n", percent, steps, steps / STEPS_PER_MM);
+    uint32_t t0 = millis();
+
+    motorMoveTo(steps);
+    vTaskDelay(pdMS_TO_TICKS(300));
+    bookServo.write(SERVO_PUSH_ANGLE);
+    vTaskDelay(pdMS_TO_TICKS(800));
+    bookServo.write(SERVO_REST_ANGLE);
+    vTaskDelay(pdMS_TO_TICKS(500));
+    motorMoveTo(0);
+
+    Serial.printf("[MOTOR] done in %lu ms, position %ld\n", (unsigned long)(millis() - t0), stepper.currentPosition());
+  }
+}
+
 static void taskCamera(void *) {
   for (;;) {
     if (!snapshotMgr.hasFrame() || !timeReady) {
@@ -523,6 +596,7 @@ static void taskMonitor(void *) {
     logStack("camera", hCamera);
     logStack("web", hWeb);
     logStack("monitor", hMonitor);
+    logStack("motor", hMotor);
     Serial.printf("[MON] heap free %u (min %u) | rawQ %u telemQ %u | rx %u bad %u dup %u rawDrop %u qDrop %u | rows %u sheetFail %u\n",
                   (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
                   (unsigned)uxQueueMessagesWaiting(rawQueue), (unsigned)uxQueueMessagesWaiting(telemetryQueue),
@@ -556,6 +630,7 @@ void setup() {
     ESP.restart();
   }
 
+  setupMotor();
   setupWifi();
   setupESPNow();
   setupOTA();
@@ -576,6 +651,7 @@ void setup() {
   xTaskCreatePinnedToCore(taskBackend, "backend", 12288, nullptr, 3, &hBackend, 1);
   xTaskCreatePinnedToCore(taskCamera, "camera", 12288, nullptr, 2, &hCamera, 1);
   xTaskCreatePinnedToCore(taskMonitor, "monitor", 4096, nullptr, 1, &hMonitor, 1);
+  xTaskCreatePinnedToCore(taskMotor, "motor", 4096, nullptr, 2, &hMotor, 1);
 
   configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
 }

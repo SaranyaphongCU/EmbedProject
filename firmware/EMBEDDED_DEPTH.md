@@ -101,15 +101,21 @@ Store-and-forward: rows stay in the pending batch until the Sheets append succee
 ## Backend commands (Firebase)
 
 `taskBackend` reads `<db>/command.json` every 1.8 s (`FIREBASE_COMMAND_URL` in `secrets.h`). Parser: `gateway/command_parse.h`
-(unit-tested). `{"action":"capture","timestamp":...}` triggers the camera; `{"action":"move","percent":..,"timestamp":...}` calls
-`onMoveCommand()`, which only logs until the motor code from the other sketch is merged. A command runs once: its timestamp is
+(unit-tested). `{"action":"capture","timestamp":...}` triggers the camera; `{"action":"move","percent":..,"timestamp":...}` queues a move for `taskMotor`. A command runs once: its timestamp is
 stored when read, and the command already stored at boot is recorded and skipped. TLS is verified, not `setInsecure()`.
 *Not run on a board.*
 
+### Motor (gateway)
+
+`taskMotor` (core 1, priority 2) takes one move at a time: stepper to the target, 300 ms pause, servo push (20 deg) 800 ms, servo rest (140 deg) 500 ms, stepper back to 0.
+Pins: STEP 5, DIR 6, ENABLE 7 (DRV8825, from the motor test on `main`); servo on **GPIO4** (the reference used GPIO6, which is DIR). Libraries: AccelStepper, ESP32Servo.
+Speed 1600 steps/s and accel 800 (from the motor test; the reference used 8000/4000): at 80 steps/mm a full 300 mm stroke takes about 15 s each way; raise `MOTOR_MAX_SPEED` once it runs reliably.
+Assumes the carriage is at the home end when the gateway powers up (no homing switch). A command that arrives during a move is dropped with a log line.
+UART from the old sensor protocol is not used. *Not run on a board.*
+
 ## Not done
 
-Low-power modes (not requested for this round). Forwarding movement commands to a motor (the v1 gateway has none; the
-motor/ultrasonic gateway is still the sketch on `main`). Merging this gateway with that sketch.
+Low-power modes (not requested for this round). The ultrasonic part of the old motor/ultrasonic gateway (the node does that now).
 
 ## Things to check on the first board test
 

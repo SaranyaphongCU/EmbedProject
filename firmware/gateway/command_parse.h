@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 enum MsCmdAction { MS_CMD_CAPTURE = 1, MS_CMD_MOVE = 2 };
 
@@ -78,6 +79,13 @@ static inline int ms_parse_command(const char *json, MsCommand *out) {
   }
   *out = c;
   return MS_CMD_PARSE_OK;
+}
+
+// Rail position for a move command: percent of the usable width -> motor steps (clamped to 0..100 %).
+static inline long ms_percent_to_steps(float percent, float width_mm, float steps_per_mm) {
+  if (!(percent > 0.0f)) percent = 0.0f;  // also catches NaN
+  if (percent > 100.0f) percent = 100.0f;
+  return lroundf((percent / 100.0f) * width_mm * steps_per_mm);
 }
 
 #endif  // MS_COMMAND_PARSE_H
