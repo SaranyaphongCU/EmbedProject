@@ -1,7 +1,7 @@
 // MagicShelf sensor node (ESP32), hardened version of sensor_v1.
 //
 // Reads DHT22 (temperature, humidity), HC-SR04 (distance, interrupt-driven) and two
-// analog sensors (smoke on GPIO34, LDR on GPIO35) every 10 s and sends one framed,
+// analog sensors (smoke on GPIO34, LDR digital on GPIO23) every 10 s and sends one framed,
 // CRC-protected packet to the gateway over ESP-NOW.
 //
 // Changes from sensor_v1:
@@ -42,7 +42,7 @@
 #define TRIG_PIN 5
 #define ECHO_PIN 17
 #define SMOKE_PIN 34  // ADC1: usable while Wi-Fi is on
-#define LDR_PIN 35    // ADC1
+#define LDR_PIN 23    // LM393 LDR module DO (digital)
 #define BOOT_PIN 0
 
 // ---- timing ----
@@ -206,7 +206,7 @@ static void sampleAndSend() {
   float humidity = dht.readHumidity();
   float temperature = dht.readTemperature();
   uint16_t smoke = readAdcAveraged(SMOKE_PIN);
-  uint16_t ldr = readAdcAveraged(LDR_PIN);
+  uint16_t ldr = digitalRead(LDR_PIN) ? 1 : 0;  // 1 = DO high (usually dark; set threshold with the module pot)
 
   float distance = -1.0f;
   unsigned long waitStart = millis();
@@ -256,7 +256,13 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
-  Serial.printf("Node MAC (add it to NODE_MAC_LIST on the gateway): %s\n", WiFi.macAddress().c_str());
+  {
+    uint8_t m[6];
+    WiFi.macAddress(m);
+    Serial.printf("Node MAC %02X:%02X:%02X:%02X:%02X:%02X\n", m[0], m[1], m[2], m[3], m[4], m[5]);
+    Serial.printf("Paste into gateway/secrets.h:\n#define NODE_MAC_LIST { {0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X, 0x%02X} }\n",
+                  m[0], m[1], m[2], m[3], m[4], m[5]);
+  }
 
   maybeEnterOta();
 

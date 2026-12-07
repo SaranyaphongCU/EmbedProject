@@ -34,8 +34,8 @@ typedef struct {
   float temperature;             // deg C   (NaN when MS_FLAG_DHT_FAIL)
   float humidity;                // %       (NaN when MS_FLAG_DHT_FAIL)
   float distance;                // cm      (-1 when MS_FLAG_DIST_FAIL)
-  uint16_t smoke;                // raw ADC 0..4095
-  uint16_t ldr;                  // raw ADC 0..4095
+  uint16_t smoke;                // smoke: raw ADC 0..4095; ldr: digital 0/1 (LM393 DO)
+  uint16_t ldr;                  // smoke: raw ADC 0..4095; ldr: digital 0/1 (LM393 DO)
   uint8_t status_flags;
 } MsTelemetry;
 
