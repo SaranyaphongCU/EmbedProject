@@ -150,7 +150,12 @@ class GatewaySnapshot {
     msUseVerifiedTls(client);
 
     HTTPClient http;
-    http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+    // Apps Script answers the POST with a 302 to the result URL. The core's automatic follow
+    // re-sends the POST there, and Google rejects that with a generic 400 (the script has
+    // already run by then). So: do not follow, read Location, and fetch the result with a GET.
+    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+    const char *respHeaders[] = {"Location"};
+    http.collectHeaders(respHeaders, 1);
     http.setTimeout(15000);
 
     if (!http.begin(client, url)) {
@@ -168,11 +173,35 @@ class GatewaySnapshot {
             httpCode < 0 ? (" -> " + HTTPClient::errorToString(httpCode)).c_str() : "");
 
     String respBody = http.getString();
+    String location = http.header("Location");
     http.end();
-    UPL_LOG("drive: response body %u bytes", (unsigned)respBody.length());
+    UPL_LOG("drive: response body %u bytes, redirect %s", (unsigned)respBody.length(),
+            location.length() ? "yes" : "no");
+
+    if (httpCode >= 301 && httpCode <= 308 && location.length() > 0) {
+      // The script ran on the POST; the redirect target holds its JSON answer.
+      WiFiClientSecure client2;
+      msUseVerifiedTls(client2);
+      HTTPClient http2;
+      http2.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);  // a GET may follow redirects safely
+      http2.setTimeout(15000);
+      if (http2.begin(client2, location)) {
+        uint32_t getStart = millis();
+        int code2 = http2.GET();
+        String body2 = http2.getString();
+        http2.end();
+        UPL_LOG("drive: result GET returned %d after %lu ms, body %u bytes", code2,
+                (unsigned long)(millis() - getStart), (unsigned)body2.length());
+        Serial.printf("[GDRIVE] File=%s | Status=%d | Body=%.200s\n", fileName, code2, body2.c_str());
+        if (code2 == 200) return body2.indexOf("\"status\":\"ok\"") >= 0;
+      }
+      // The result could not be read (network error): the POST was accepted, so v1's rule applies.
+      Serial.println("[GDRIVE] WARNING: result unreadable after redirect; treating the accepted POST as success");
+      return true;
+    }
 
     // Never print the URL: it carries the API secret.
-    Serial.printf("[GDRIVE] File=%s | Status=%d | Body=%s\n", fileName, httpCode, respBody.c_str());
+    Serial.printf("[GDRIVE] File=%s | Status=%d | Body=%.200s\n", fileName, httpCode, respBody.c_str());
 
     if (httpCode == 200 && respBody.indexOf("\"status\":\"ok\"") >= 0) return true;
     if (httpCode == 302) {
