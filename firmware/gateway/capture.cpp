@@ -35,6 +35,19 @@ static inline void msUseVerifiedTls(WiFiClientSecure &client) {
   client.setCACertBundle(rootca_crt_bundle_start);
 }
 
+// Upload-path trace: every line carries uptime, free internal heap and free PSRAM, so a stall
+// shows which step it stopped at and whether memory ran out. Set MS_UPL_DEBUG 0 to silence.
+#ifndef MS_UPL_DEBUG
+#define MS_UPL_DEBUG 1
+#endif
+#if MS_UPL_DEBUG
+#define UPL_LOG(fmt, ...) \
+  Serial.printf("[UPL %lu ms | heap %u psram %u] " fmt "\n", (unsigned long)millis(), \
+                (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(), ##__VA_ARGS__)
+#else
+#define UPL_LOG(fmt, ...) ((void)0)
+#endif
+
 class GatewaySnapshot {
  public:
   struct Config {
@@ -77,8 +90,10 @@ class GatewaySnapshot {
       return false;
     }
     http.addHeader("X-MS-Token", DEVICE_TOKEN);
+    UPL_LOG("trigger: GET camera %s:%u/snapshot", cfg_.cameraIp, (unsigned)cfg_.cameraPort);
     int code = http.GET();
     http.end();
+    UPL_LOG("trigger: camera answered %d (%s)", code, code > 0 ? "ok" : HTTPClient::errorToString(code).c_str());
     return (code == 200 || code == 202);
   }
 
@@ -105,6 +120,7 @@ class GatewaySnapshot {
     uploading_ = true;
 
     // 1. Base64-encode the JPEG while holding the frame lock.
+    UPL_LOG("drive: start, jpeg %u bytes", (unsigned)len_);
     size_t b64Len = 0;
     mbedtls_base64_encode(NULL, 0, &b64Len, buf_, len_);
     uint8_t *b64Buf = (uint8_t *)malloc(b64Len);
@@ -114,6 +130,8 @@ class GatewaySnapshot {
     uploading_ = false;
     xSemaphoreGive(frameMutex_);
 
+    UPL_LOG("drive: base64 %s, %u bytes (malloc %s)", encoded ? "ok" : "FAILED", (unsigned)b64Len,
+            b64Buf ? "ok" : "NULL");
     if (!encoded) {
       Serial.println("[GDRIVE] Base64 malloc/encode failed");
       free(b64Buf);
@@ -142,11 +160,16 @@ class GatewaySnapshot {
     }
 
     http.addHeader("Content-Type", "text/plain");
+    UPL_LOG("drive: POST start (TLS connect + send %u bytes, timeout 15 s)", (unsigned)b64Len);
+    uint32_t postStart = millis();
     int httpCode = http.POST(b64Buf, b64Len);
     free(b64Buf);
+    UPL_LOG("drive: POST returned %d after %lu ms%s", httpCode, (unsigned long)(millis() - postStart),
+            httpCode < 0 ? (" -> " + HTTPClient::errorToString(httpCode)).c_str() : "");
 
     String respBody = http.getString();
     http.end();
+    UPL_LOG("drive: response body %u bytes", (unsigned)respBody.length());
 
     // Never print the URL: it carries the API secret.
     Serial.printf("[GDRIVE] File=%s | Status=%d | Body=%s\n", fileName, httpCode, respBody.c_str());
@@ -234,25 +257,34 @@ class GatewaySnapshot {
   }
 
   void handleUpload(WebServer &server) {
+    UPL_LOG("rx: /upload request from %s", server.client().remoteIP().toString().c_str());
     // The token is checked before the body is looked at.
     if (!authorized(server)) {
+      UPL_LOG("rx: REJECT 401 bad/missing token");
       server.send(401, "text/plain", "unauthorized");
       return;
     }
     if (uploading_) {
+      UPL_LOG("rx: REJECT 409 previous frame still uploading (ready=%d)", (int)ready_);
       server.send(409, "text/plain", "busy");
       return;
     }
 
     size_t contentLen = static_cast<size_t>(server.header("Content-Length").toInt());
+    UPL_LOG("rx: token ok, Content-Length %u (max %u)", (unsigned)contentLen, (unsigned)(cfg_.maxJpegBytes * 2));
     if (contentLen > cfg_.maxJpegBytes * 2) {
+      UPL_LOG("rx: REJECT 413 payload too large");
       server.send(413, "text/plain", "Payload too large");
       return;
     }
+    uint32_t bodyStart = millis();
     String b64Body = server.arg("plain");
+    UPL_LOG("rx: body via arg(plain) %u of %u bytes (%lu ms)", (unsigned)b64Body.length(), (unsigned)contentLen,
+            (unsigned long)(millis() - bodyStart));
 
     // Fallback: if WebServer didn't populate "plain", read full body from client
     if (b64Body.length() == 0 && contentLen > 0) {
+      UPL_LOG("rx: arg(plain) empty, reading %u bytes straight from the socket", (unsigned)contentLen);
       WiFiClient client = server.client();
       b64Body.reserve(contentLen);
       size_t readSoFar = 0;
@@ -273,6 +305,7 @@ class GatewaySnapshot {
 
     size_t b64Len = b64Body.length();
     if (b64Len == 0 || b64Len > (cfg_.maxJpegBytes * 2)) {
+      UPL_LOG("rx: REJECT 400 bad payload length %u (expected %u)", (unsigned)b64Len, (unsigned)contentLen);
       server.send(400, "text/plain", "Invalid base64 payload length");
       return;
     }
@@ -282,11 +315,14 @@ class GatewaySnapshot {
     const auto *srcPtr = reinterpret_cast<const unsigned char *>(b64Body.c_str());
     int preRet = mbedtls_base64_decode(nullptr, 0, &decodedMaxLen, srcPtr, b64Len);
     if (preRet != MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL || decodedMaxLen == 0 || decodedMaxLen > cfg_.maxJpegBytes) {
+      UPL_LOG("rx: REJECT 400 base64 size check (ret=%d, decoded %u, max %u)", preRet, (unsigned)decodedMaxLen,
+              (unsigned)cfg_.maxJpegBytes);
       server.send(400, "text/plain", "Invalid base64 size");
       return;
     }
 
     uint8_t *psramBuf = static_cast<uint8_t *>(ps_malloc(decodedMaxLen));
+    UPL_LOG("rx: ps_malloc(%u) %s", (unsigned)decodedMaxLen, psramBuf ? "ok" : "FAILED (PSRAM off or full?)");
     if (!psramBuf) {
       server.send(507, "text/plain", "PSRAM allocation failed");
       return;
@@ -319,6 +355,9 @@ class GatewaySnapshot {
     ready_ = true;
     xSemaphoreGive(frameMutex_);
 
+    UPL_LOG("rx: frame stored, %u bytes JPEG, gen %u -> camera task will upload it", (unsigned)actualLen,
+            (unsigned)gen_);
     server.send(200, "text/plain", "OK");
+    UPL_LOG("rx: replied 200 to camera");
   }
 };

@@ -424,8 +424,15 @@ static void taskCamera(void *) {
       continue;
     }
     bool uploaded = false;
+    Serial.printf("[SNAP] frame ready (%u bytes), starting Drive upload; heap %u psram %u\n",
+                  (unsigned)snapshotMgr.frameSize(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
     for (int attempt = 1; attempt <= 3 && !uploaded; attempt++) {
-      if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(30000)) != pdTRUE) continue;
+      uint32_t waitStart = millis();
+      if (xSemaphoreTake(netMutex, pdMS_TO_TICKS(30000)) != pdTRUE) {
+        Serial.printf("[SNAP] attempt %d: net mutex not free after 30 s (sheets/backend holding it?)\n", attempt);
+        continue;
+      }
+      Serial.printf("[SNAP] attempt %d: got net mutex after %lu ms\n", attempt, (unsigned long)(millis() - waitStart));
       uploaded = snapshotMgr.uploadToDrive();
       xSemaphoreGive(netMutex);
       Serial.printf("[SNAP] Drive upload attempt %d %s (%u bytes)\n", attempt,
