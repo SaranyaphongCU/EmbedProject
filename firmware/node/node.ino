@@ -199,18 +199,19 @@ static bool sendWithRetry(const uint8_t *frame, size_t len) {
 }
 
 static void sampleAndSend() {
-  // Start the ultrasonic measurement first: the echo is timed by interrupt while the
-  // slow DHT22 read (about 250 ms) runs.
+  // Measure the distance FIRST and let it finish before the DHT22 read. The DHT library
+  // disables interrupts for several ms while it clocks in its bits; an echo edge arriving in
+  // that window is serviced late or merged with the other edge, which gave -1 / bogus values.
   ultrasonic.trigger();
+  float distance = -1.0f;
+  unsigned long waitStart = millis();
+  while (!ultrasonic.poll(&distance) && millis() - waitStart < 100) delay(1);
 
   float humidity = dht.readHumidity();
   float temperature = dht.readTemperature();
   uint16_t smoke = readAdcAveraged(SMOKE_PIN);
   uint16_t ldr = digitalRead(LDR_PIN) ? 1 : 0;  // 1 = DO high (usually dark; set threshold with the module pot)
-
-  float distance = -1.0f;
-  unsigned long waitStart = millis();
-  while (!ultrasonic.poll(&distance) && millis() - waitStart < 100) delay(1);
+  Serial.printf("[US] distance %.1f cm\n", distance);
 
   MsTelemetry t;
   memset(&t, 0, sizeof(t));
