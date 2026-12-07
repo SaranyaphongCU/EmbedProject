@@ -17,7 +17,7 @@
  *   taskDecode         CRC/version check, drops retries, stamps NTP time -> telemetryQueue
  *   taskSheets         every 60 s appends up to 50 rows to Google Sheets; rows stay
  *                      queued until the append succeeds (store-and-forward)
- *   taskBackend        every 5 s polls the Apps Script for commands, triggers the camera
+ *   taskBackend        every 1.8 s reads command.json from Firebase RTDB (capture / move)
  *   taskCamera         uploads a received snapshot to Drive (3 attempts)
  *   taskWeb            WebServer on :8080 (/upload, /trigger-snapshot) and ArduinoOTA
  *   taskMonitor        every 30 s logs stack high-water marks, heap and counters
@@ -39,6 +39,7 @@
 
 #include "secrets.h"  // copy secrets.h.example -> secrets.h and fill it in
 #include "protocol.h"
+#include "command_parse.h"
 #include "capture.cpp"
 
 #include <ESP_Google_Sheet_Client.h>
@@ -69,12 +70,6 @@ struct TelemetryRecord {
 struct RawFrame {
   uint8_t len;
   uint8_t data[MS_FRAME_SIZE];
-};
-
-struct BackendCommands {
-  bool hasCommand = false;
-  float targetX = 0.0f;
-  bool shouldCapture = false;
 };
 
 static QueueHandle_t rawQueue;
@@ -322,38 +317,35 @@ static void addTelemetryRow(FirebaseJson &valueRange, int rowIndex, const Teleme
 // --------------------------------------------------------------------------
 // Backend polling
 // --------------------------------------------------------------------------
-static void pollBackendCommands(BackendCommands &result) {
-  if (strlen(BACKEND_URL) == 0 || WiFi.status() != WL_CONNECTED || !timeReady) return;
+// GET <db>/command.json from Firebase Realtime Database. Returns true with the body on HTTP 200.
+static bool fetchCommandJson(String &payload) {
+  if (strlen(FIREBASE_COMMAND_URL) == 0 || WiFi.status() != WL_CONNECTED || !timeReady) return false;
 
   WiFiClientSecure client;
   msUseVerifiedTls(client);
 
   HTTPClient https;
-  https.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-  https.setTimeout(8000);
-
-  String url = String(BACKEND_URL) + "?action=poll_all&device_id=" + getDeviceId();
-  if (!https.begin(client, url)) {
-    Serial.println("[POLL] HTTPS begin failed");
-    return;
+  https.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);  // a GET may follow redirects safely
+  https.setTimeout(5000);
+  if (!https.begin(client, FIREBASE_COMMAND_URL)) {
+    Serial.println("[CMD] HTTPS begin failed");
+    return false;
   }
   int httpCode = https.GET();
   if (httpCode != 200) {
-    Serial.printf("[POLL] HTTP error: %d\n", httpCode);
+    Serial.printf("[CMD] HTTP error: %d (%s)\n", httpCode, httpCode < 0 ? HTTPClient::errorToString(httpCode).c_str() : "status");
     https.end();
-    return;
+    return false;
   }
-  String payload = https.getString();
+  payload = https.getString();
   https.end();
+  return true;
+}
 
-  FirebaseJson json;
-  FirebaseJsonData data;
-  json.setJsonData(payload);
-  if (json.get(data, "has_command") && data.boolValue) {
-    result.hasCommand = true;
-    if (json.get(data, "x")) result.targetX = data.floatValue;
-  }
-  if (json.get(data, "should_capture") && data.boolValue) result.shouldCapture = true;
+// Movement hook. The motor/servo code lives in the other gateway sketch (branch main) and is
+// not merged into this one yet, so for now the command is only logged.
+static void onMoveCommand(float percent) {
+  Serial.printf("[CMD] move -> %.1f %% (not forwarded: no motor in this build)\n", percent);
 }
 
 // --------------------------------------------------------------------------
@@ -434,23 +426,51 @@ static void taskSheets(void *) {
   }
 }
 
+// Command poll (Firebase RTDB). A command is acted on once: its timestamp is remembered the
+// moment it is read, and the command already stored at boot is only recorded, never run.
+static const uint32_t COMMAND_POLL_MS = 1800;
+static uint64_t lastProcessedTimestamp = 0;
+static bool commandBaselineSet = false;
+
 static void taskBackend(void *) {
   TickType_t last = xTaskGetTickCount();
   for (;;) {
-    vTaskDelayUntil(&last, pdMS_TO_TICKS(5000));
+    vTaskDelayUntil(&last, pdMS_TO_TICKS(COMMAND_POLL_MS));
 
-    BackendCommands cmds;
-    if (!snapshotMgr.hasFrame() && netLock("backend", 15000)) {
-      pollBackendCommands(cmds);
+    // A frame waiting for Drive gets the net lock first (see taskCamera).
+    String payload;
+    bool got = false;
+    if (!snapshotMgr.hasFrame() && netLock("command", 8000)) {
+      got = fetchCommandJson(payload);
       netUnlock();
     }
+    if (!got) continue;
 
-    if (cmds.hasCommand) {
-      Serial.printf("[CMD] move command -> target x = %.2f (not forwarded: no motor in this build)\n", cmds.targetX);
+    MsCommand cmd;
+    int parsed = ms_parse_command(payload.c_str(), &cmd);
+    if (parsed == MS_CMD_PARSE_EMPTY) {
+      commandBaselineSet = true;  // nothing stored yet; the next command is a new one
+      continue;
     }
-    if (cmds.shouldCapture) {
+    if (parsed != MS_CMD_PARSE_OK) {
+      Serial.printf("[CMD] unrecognised command document (%u bytes), ignored\n", (unsigned)payload.length());
+      continue;
+    }
+    if (!commandBaselineSet) {
+      lastProcessedTimestamp = cmd.timestamp;  // stale command left over from before boot
+      commandBaselineSet = true;
+      Serial.printf("[CMD] boot: ignoring the command already stored (ts %llu)\n", (unsigned long long)cmd.timestamp);
+      continue;
+    }
+    if (cmd.timestamp == lastProcessedTimestamp) continue;
+    lastProcessedTimestamp = cmd.timestamp;  // before acting, so a slow action is never repeated
+
+    if (cmd.action == MS_CMD_CAPTURE) {
       bool triggered = snapshotMgr.triggerCamera();
-      Serial.printf("[SNAP] camera trigger %s\n", triggered ? "OK" : "FAILED");
+      Serial.printf("[CMD] capture (ts %llu): camera trigger %s\n", (unsigned long long)cmd.timestamp,
+                    triggered ? "OK" : "FAILED (busy or camera unreachable)");
+    } else if (cmd.action == MS_CMD_MOVE) {
+      onMoveCommand(cmd.percent);
     }
   }
 }

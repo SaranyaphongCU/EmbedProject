@@ -12,7 +12,9 @@ done
 echo "== build and run unit tests =="
 g++ -std=c++11 -Wall -Wextra -Werror -o tests/protocol_test tests/protocol_test.cpp
 ./tests/protocol_test
-rm -f tests/protocol_test tests/protocol_test.exe
+g++ -std=c++11 -Wall -Wextra -Werror -o tests/command_test tests/command_test.cpp
+./tests/command_test
+rm -f tests/protocol_test tests/protocol_test.exe tests/command_test tests/command_test.exe
 
 echo "== no real secrets in tracked firmware sources =="
 if grep -rnE "BEGIN PRIVATE KEY|AKfycb[A-Za-z0-9_-]{20,}" --include=*.ino --include=*.cpp --include=*.h --include=*.example . \

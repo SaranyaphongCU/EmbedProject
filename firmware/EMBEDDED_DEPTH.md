@@ -98,6 +98,14 @@ Store-and-forward: rows stay in the pending batch until the Sheets append succee
 - Failed transfers leave the old firmware running (the new image is written to the other slot and only selected
   after it verifies). There is **no automatic rollback** of a bad but valid image; use `gateway_baseline/` for that.
 
+## Backend commands (Firebase)
+
+`taskBackend` reads `<db>/command.json` every 1.8 s (`FIREBASE_COMMAND_URL` in `secrets.h`). Parser: `gateway/command_parse.h`
+(unit-tested). `{"action":"capture","timestamp":...}` triggers the camera; `{"action":"move","percent":..,"timestamp":...}` calls
+`onMoveCommand()`, which only logs until the motor code from the other sketch is merged. A command runs once: its timestamp is
+stored when read, and the command already stored at boot is recorded and skipped. TLS is verified, not `setInsecure()`.
+*Not run on a board.*
+
 ## Not done
 
 Low-power modes (not requested for this round). Forwarding movement commands to a motor (the v1 gateway has none; the
