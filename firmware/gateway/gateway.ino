@@ -77,15 +77,22 @@ struct RawFrame {
 // ---- Motor: stepper rail (DRV8825) + book-pusher servo ----------------------------------
 // Stepper pins, DRV8825 settings and speeds come from the verified motor test on main
 // (stepper_motor.ino). The servo was on GPIO6 in the reference sketch, but GPIO6 is the stepper
-// DIR pin there, so the servo moved to GPIO4. Rail geometry (GT2 20T, 1/16 microstep) from the reference.
+// DIR pin there, so the servo moved to GPIO4. Rail geometry (GT2 20T, 300 mm) from the reference.
 #define MOTOR_STEP_PIN 5
 #define MOTOR_DIR_PIN 6
 #define MOTOR_EN_PIN 7   // DRV8825 ENABLE, active LOW
 #define SERVO_PIN 4
 static const float RAIL_WIDTH_MM = 300.0f;   // usable travel
-static const float STEPS_PER_MM = 80.0f;     // (200 steps * 16) / (20 teeth * 2 mm)
-static const float MOTOR_MAX_SPEED = 1600.0f;  // steps/s (value from the motor test; 8000 was the reference's)
-static const float MOTOR_ACCEL = 800.0f;       // steps/s^2
+// Microstepping set on the DRV8825 M0/M1/M2 pins: 1 = full step (all LOW), 2, 4, 8, 16, 32. Change only this
+// number when the jumpers change; the steps per mm, the speed and the acceleration all follow from it.
+#define MOTOR_MICROSTEP 1
+static const float STEPS_PER_MM = 200.0f * MOTOR_MICROSTEP / (20.0f * 2.0f);  // 200 steps/rev, GT2 20T = 40 mm/rev
+// Speed and acceleration are kept in mm/s so the carriage moves the same whatever the microstepping.
+// 20 mm/s and 10 mm/s^2 equal the 1600 steps/s and 800 steps/s^2 of the motor test at 1/16 (80 steps/mm).
+static const float MOTOR_MAX_SPEED_MM_S = 20.0f;
+static const float MOTOR_ACCEL_MM_S2 = 10.0f;
+static const float MOTOR_MAX_SPEED = MOTOR_MAX_SPEED_MM_S * STEPS_PER_MM;  // steps/s
+static const float MOTOR_ACCEL = MOTOR_ACCEL_MM_S2 * STEPS_PER_MM;         // steps/s^2
 static const int SERVO_REST_ANGLE = 140;
 static const int SERVO_PUSH_ANGLE = 20;
 

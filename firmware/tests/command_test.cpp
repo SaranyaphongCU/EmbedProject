@@ -65,6 +65,12 @@ int main() {
   CHECK(ms_percent_to_steps(-10.0f, 300.0f, 80.0f) == 0);       // clamped
   CHECK(ms_percent_to_steps(NAN, 300.0f, 80.0f) == 0);
 
+  // Full-step drive: 200 steps/rev over 40 mm/rev = 5 steps/mm, 1500 steps for 300 mm.
+  CHECK(ms_percent_to_steps(100.0f, 300.0f, 5.0f) == 1500);
+  CHECK(ms_percent_to_steps(50.0f, 300.0f, 5.0f) == 750);
+  CHECK(ms_percent_to_steps(45.5f, 300.0f, 5.0f) == 683);   // 682.5 rounds up
+  CHECK(ms_percent_to_steps(0.0f, 300.0f, 5.0f) == 0);
+
   if (failures == 0) std::printf("All command tests passed\n");
   else std::printf("%d command check(s) failed\n", failures);
   return failures == 0 ? 0 : 1;

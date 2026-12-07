@@ -109,7 +109,9 @@ stored when read, and the command already stored at boot is recorded and skipped
 
 `taskMotor` (core 1, priority 2) takes one move at a time: stepper to the target, 300 ms pause, servo push (20 deg) 800 ms, servo rest (140 deg) 500 ms, stepper back to 0.
 Pins: STEP 5, DIR 6, ENABLE 7 (DRV8825, from the motor test on `main`); servo on **GPIO4** (the reference used GPIO6, which is DIR). Libraries: AccelStepper, ESP32Servo.
-Speed 1600 steps/s and accel 800 (from the motor test; the reference used 8000/4000): at 80 steps/mm a full 300 mm stroke takes about 15 s each way; raise `MOTOR_MAX_SPEED` once it runs reliably.
+Microstepping is one setting, `MOTOR_MICROSTEP` in `gateway.ino` (now 1 = full step, DRV8825 M0/M1/M2 all LOW): 5 steps/mm, so the full 300 mm is 1500 steps. Speed and
+acceleration are defined in mm/s (20 mm/s, 10 mm/s^2, the same as the 1600 steps/s and 800 steps/s^2 of the motor test at 1/16), so a full stroke takes about 15 s each way. Full steps are noisier and
+can resonate at low step rates; if the carriage stalls or buzzes, raise `MOTOR_MAX_SPEED_MM_S` a little or go back to a finer setting.
 Assumes the carriage is at the home end when the gateway powers up (no homing switch). A command that arrives during a move is dropped with a log line.
 UART from the old sensor protocol is not used. *Not run on a board.*
 
