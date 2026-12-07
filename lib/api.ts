@@ -4,6 +4,23 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 type ScanReply = { books?: Book[] };
 
+const SCAN_POLL_MS = 2500; // how often the scan status is asked
+const SCAN_TIMEOUT_MS = 120_000; // camera + upload + Gemini normally take well under this
+
+// The Apps Script web app the shelf and the dashboard both talk to.
+export const DEFAULT_API_BASE = "https://script.google.com/macros/s/AKfycbwUTfLWiSOpoexiBEPcy8OBG8EnYU28h0krA70qm-HYLkpANWjU6Jvtf9e0a_V4QRzO/exec";
+
+// The address saved in the browser by the settings button, or the default. Read-only, never throws.
+export function savedApiBase(): string {
+  try {
+    const saved = JSON.parse(localStorage.getItem("ms-settings-v2") ?? "null") as { apiBase?: unknown } | null;
+    if (saved && typeof saved.apiBase === "string" && saved.apiBase.trim()) return saved.apiBase.trim().replace(/[/]$/, "");
+  } catch {
+    /* storage can be blocked or hold junk: fall back to the default */
+  }
+  return DEFAULT_API_BASE;
+}
+
 export function shelfApi(settings: Settings) {
   function getBaseUrl(): string {
     const base = settings.apiBase.trim().replace(/\/$/, "");
@@ -50,7 +67,7 @@ export function shelfApi(settings: Settings) {
     }
   }
 
-  // 2. ดึงรายชื่อหนังสือปัจจุบันจาก Google Sheets (GET get_books) ใช้กับปุ่ม "ดูชั้นหนังสือ"
+  // 2. ดึงรายชื่อหนังสือปัจจุบันจาก Google Sheets (GET get_books)
   async function fetchBooks(): Promise<ScanReply> {
     if (settings.mode === "test") {
       await sleep(2000);
@@ -93,31 +110,50 @@ export function shelfApi(settings: Settings) {
     }
   }
 
-  // ถ่ายรูปใหม่ก่อน (POST scan_shelf) รอประมวลผล แล้วค่อยดึงรายชื่อ ยังไม่มีปุ่มใช้งาน
+  // 2b. สั่งแสกน: POST scan_shelf (Apps Script เขียนคำสั่ง capture ลง Firebase) แล้วรอจนสถานะเป็น done
+  //     (กล้องถ่าย -> เกตเวย์อัปโหลด -> Gemini วิเคราะห์ -> เขียนลง Sheet) จึงค่อยดึงรายชื่อหนังสือชุดใหม่
   async function scanAndFetchBooks(): Promise<ScanReply> {
     if (settings.mode === "test") {
       await sleep(2000);
       return {};
     }
     const base = getBaseUrl();
-    let triggerRes: Response;
+
+    let trigger: { status?: string; message?: string; triggeredAt?: number } = {};
     try {
-      triggerRes = await fetch(base, {
+      const res = await fetch(base, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ action: "scan_shelf" }),
       });
-    } catch {
-      throw new Error("สั่งสแกนชั้นหนังสือไม่ได้ (ตรวจที่อยู่ API และสิทธิ์การ Deploy)");
+      if (!res.ok) throw new Error(`สั่งสแกนผิดพลาด (${res.status})`);
+      trigger = await res.json().catch(() => ({}));
+    } catch (e) {
+      throw e instanceof Error && e.message.startsWith("สั่งสแกน") ? e : new Error("สั่งสแกนชั้นหนังสือไม่ได้ (ตรวจที่อยู่ API และสิทธิ์การ Deploy)");
     }
-    if (!triggerRes.ok) throw new Error(`สั่งสแกนผิดพลาด (${triggerRes.status})`);
-    await sleep(6000); // camera shoots -> uploads -> Gemini writes to Sheets
-    return fetchBooks();
+    if (trigger.status === "error") throw new Error(trigger.message || "ส่งคำสั่งถ่ายภาพไม่สำเร็จ");
+    const triggeredAt = Number(trigger.triggeredAt) || Date.now();
+
+    // Wait for this scan to finish. The status is "pending" from the moment scan_shelf returns, so an older "done" is ignored.
+    const deadline = Date.now() + SCAN_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await sleep(SCAN_POLL_MS);
+      let st: { scanStatus?: string; triggeredAt?: number; error?: string } | null = null;
+      try {
+        const res = await fetch(`${base}?action=get_scan_status`, { method: "GET" });
+        if (res.ok) st = await res.json();
+      } catch {
+        /* a missed poll is fine, try again */
+      }
+      if (!st || Number(st.triggeredAt) < triggeredAt) continue;
+      if (st.scanStatus === "done") return fetchBooks();
+      if (st.scanStatus === "error") throw new Error(st.error || "แสกนไม่สำเร็จ");
+    }
+    throw new Error("หมดเวลารอผลแสกน (ตรวจว่ากล้องและเกตเวย์ทำงาน แล้วลองใหม่)");
   }
 
   return {
     pick: (b: Book) => pickBook(b),
-    view: () => fetchBooks(),
     scan: () => scanAndFetchBooks(),
   };
 }

@@ -31,6 +31,6 @@ export type Settings = { mode: "test" | "real"; apiBase: string };
 
 export type SortBy = "title" | "slot" | "category";
 
-export type Busy = { kind: "pick" | "view"; id?: number } | null;
+export type Busy = { kind: "pick" | "scan"; id?: number } | null;
 
 export type Status = { text: string; err?: boolean; spin?: boolean } | null;

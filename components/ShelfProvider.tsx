@@ -1,8 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { shelfApi } from "@/lib/api";
-import { notifyPick } from "@/lib/notify";
+import { DEFAULT_API_BASE, shelfApi } from "@/lib/api";
+import { notifyPick, notifyScan } from "@/lib/notify";
 import { applyEdits, checkEdit, editKey, expandLegacyEdits, normalizeBooks, normalizeEdits, stripEditMeta } from "@/lib/books";
 import type { Book, BookEdit, Busy, LogEntry, Settings, SortBy, Status } from "@/lib/types";
 
@@ -32,7 +32,7 @@ const K_DEMO = "ms-demo-v1";
 const K_EDITS = "ms-edits-v1";
 
 const SORTS: SortBy[] = ["title", "slot", "category"];
-const DEFAULT_SETTINGS: Settings = { mode: "real", apiBase: "https://script.google.com/macros/s/AKfycbwUTfLWiSOpoexiBEPcy8OBG8EnYU28h0krA70qm-HYLkpANWjU6Jvtf9e0a_V4QRzO/exec" };
+const DEFAULT_SETTINGS: Settings = { mode: "real", apiBase: DEFAULT_API_BASE };
 
 type ShelfState = {
   ready: boolean; // false until localStorage has been read in the browser
@@ -44,7 +44,7 @@ type ShelfState = {
   status: Status;
   setSortBy: (s: SortBy) => void;
   updateSettings: (patch: Partial<Settings>) => void;
-  run: (kind: "pick" | "view", book?: Book) => void;
+  run: (kind: "pick" | "scan", book?: Book) => void;
   exportData: () => void;
   importData: (file: File) => void;
   clearStats: () => void;
@@ -125,7 +125,7 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     LS.set(K_SET, next);
   }, []);
 
-  const run = useCallback((kind: "pick" | "view", book?: Book) => {
+  const run = useCallback((kind: "pick" | "scan", book?: Book) => {
     if (busyRef.current) return; // only one job at a time
     if (kind === "pick" && !book) return;
     const job: Busy = { kind, id: book?.id };
@@ -133,12 +133,12 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     setBusy(job);
     setStatus({
       spin: true,
-      text: kind === "view" ? "กำลังโหลดรายชื่อหนังสือบนชั้น…" : `กำลังส่งคำสั่งให้ชั้นนำเล่ม “${book!.title}” ออกมา (ช่อง ${book!.slot})`,
+      text: kind === "scan" ? "กำลังสั่งให้ชั้นแสกนหนังสือ (รอกล้องถ่ายและวิเคราะห์ภาพสักครู่)…" : `กำลังส่งคำสั่งให้ชั้นนำเล่ม “${book!.title}” ออกมา (ช่อง ${book!.slot})`,
     });
 
     const api = shelfApi(settingsRef.current);
     // The shelf looks a book up by the title it reported, so send that, not the user's edited text.
-    const request = kind === "view" ? api.view() : api.pick(book!.origTitle !== undefined ? { ...book!, title: book!.origTitle } : book!);
+    const request = kind === "scan" ? api.scan() : api.pick(book!.origTitle !== undefined ? { ...book!, title: book!.origTitle } : book!);
     request
       .then((res) => {
         if (kind === "pick") {
@@ -163,7 +163,18 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
             LS.set(K_BOOKS, scanned);
             count = scanned.length;
           }
-          setStatus({ text: `ชั้นหนังสือตอนนี้ มีหนังสือ ${count} เล่ม` });
+          setStatus({ text: `แสกนเสร็จแล้ว พบหนังสือ ${count} เล่ม` });
+
+          // Tell Discord which books were just scanned (real scans only: test mode returns no list). It runs on its
+          // own, so a slow or failing Discord never keeps the buttons locked.
+          if (res && res.books !== undefined && scanned.length) {
+            const titles = applyEdits(scanned, editsRef.current).map((b) => b.title); // the names the user sees
+            void notifyScan(titles).then((result) => {
+              if (result !== "sent" && result !== "error") return; // not set up, or sent a moment ago: stay quiet
+              const note = result === "sent" ? " · ส่งแจ้งเตือน Discord แล้ว" : " · ส่งแจ้งเตือน Discord ไม่สำเร็จ";
+              setStatus((st) => (st && st.text.startsWith("แสกนเสร็จแล้ว") && !st.text.includes("Discord") ? { ...st, text: st.text + note } : st));
+            });
+          }
         }
       })
       .catch((e: unknown) => {

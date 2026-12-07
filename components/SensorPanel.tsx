@@ -59,9 +59,28 @@ function Droplet({ humidity, level }: { humidity: number | undefined; level: Lev
   );
 }
 
+// ---------- smoke: a tube that fills with grey as the reading rises, with marks at the warning and danger values ----------
+const SMOKE_TOP = 14;
+const SMOKE_BOTTOM = 204;
+const ySmoke = (v: number) => SMOKE_BOTTOM - (clamp(v, 0, LIMITS.smokeScaleMax) / LIMITS.smokeScaleMax) * (SMOKE_BOTTOM - SMOKE_TOP);
+
+function SmokeMeter({ value, level }: { value: number | undefined; level: Level }) {
+  const fraction = value === undefined ? 0 : clamp(value, 0, LIMITS.smokeScaleMax) / LIMITS.smokeScaleMax;
+  return (
+    <svg className={`smoke lv-${level}`} viewBox="0 0 96 240" role="img" aria-label={value === undefined ? "ไม่มีค่าควัน" : `ค่าควัน ${value}`}>
+      <rect className="thermo-glass" x="30" y={SMOKE_TOP} width="26" height={SMOKE_BOTTOM - SMOKE_TOP} rx="8" />
+      <rect className="smoke-fill thermo-col" x="33" y={SMOKE_TOP + 3} width="20" height={SMOKE_BOTTOM - SMOKE_TOP - 6} rx="6" style={{ transform: `scaleY(${fraction})` }} />
+      <line className="smoke-mark warn" x1="26" x2="62" y1={ySmoke(LIMITS.smokeWarn)} y2={ySmoke(LIMITS.smokeWarn)} />
+      <line className="smoke-mark danger" x1="26" x2="62" y1={ySmoke(LIMITS.smokeDanger)} y2={ySmoke(LIMITS.smokeDanger)} />
+      <text className="thermo-label" x="66" y={ySmoke(LIMITS.smokeWarn) + 3}>เตือน</text>
+      <text className="thermo-label" x="66" y={ySmoke(LIMITS.smokeDanger) + 3}>อันตราย</text>
+    </svg>
+  );
+}
+
 // ---------- one sensor: its gauge, its number, when it last reported, and its demo buttons ----------
-const DEMO_HIGH_LABEL = { temp: "ร้อนเกิน", humidity: "ชื้นเกิน" } as const;
-const UNIT = { temp: "°C", humidity: "%" } as const;
+const DEMO_HIGH_LABEL = { temp: "ร้อนเกิน", humidity: "ชื้นเกิน", smoke: "ควันมาก" } as const;
+const UNIT = { temp: "°C", humidity: "%", smoke: "" } as const;
 
 function SensorGauge({ sensor }: { sensor: SensorInfo }) {
   const { readings, statuses, now, simulated, demo } = useSensors();
@@ -78,7 +97,13 @@ function SensorGauge({ sensor }: { sensor: SensorInfo }) {
         <h3>{sensor.name}</h3>
         <span className="chip">{LEVEL_LABEL[status.level]}</span>
       </figcaption>
-      {sensor.id === "temp" ? <Thermometer temp={reading?.value} level={status.level} /> : <Droplet humidity={reading?.value} level={status.level} />}
+      {sensor.id === "temp" ? (
+        <Thermometer temp={reading?.value} level={status.level} />
+      ) : sensor.id === "humidity" ? (
+        <Droplet humidity={reading?.value} level={status.level} />
+      ) : (
+        <SmokeMeter value={reading?.value} level={status.level} />
+      )}
       <p className="gauge-value">
         <b>{reading ? (sensor.id === "temp" ? reading.value.toFixed(1) : reading.value) : "–"}</b> {UNIT[sensor.id]}
       </p>
@@ -98,7 +123,7 @@ function SensorGauge({ sensor }: { sensor: SensorInfo }) {
 
 // ---------- the panel ----------
 export function SensorPanel() {
-  const { ready, simulated, readings, statuses, history } = useSensors();
+  const { ready, simulated, readings, statuses, history, feedError } = useSensors();
   const [tMin, tMax] = LIMITS.tempSafe;
   const [hMin, hMax] = LIMITS.humiditySafe;
   const problems = SENSORS.filter((s) => statuses[s.id].level !== "ok");
@@ -109,17 +134,18 @@ export function SensorPanel() {
         <div>
           <h2 id="sensors-title">สภาพอากาศในชั้นหนังสือ</h2>
           <p>
-            ค่าที่เหมาะกับหนังสือ: {tMin}–{tMax} °C · ความชื้น {hMin}–{hMax} %
+            ค่าที่เหมาะกับหนังสือ: {tMin}–{tMax} °C · ความชื้น {hMin}–{hMax} % · ควันต่ำกว่า {LIMITS.smokeWarn}
           </p>
         </div>
         {simulated && <span className="sim-badge">ข้อมูลจำลอง</span>}
+        {feedError && <span className="feed-error" role="status">ดึงข้อมูลเซนเซอร์ไม่ได้: {feedError}</span>}
       </div>
 
       {ready && (
         <>
           <ul className="sensor-alerts" aria-live="polite">
             {problems.length === 0 ? (
-              <li className="lv-ok">เซนเซอร์ทั้งสองตัวอยู่ในเกณฑ์ปกติ</li>
+              <li className="lv-ok">เซนเซอร์ทุกตัวอยู่ในเกณฑ์ปกติ</li>
             ) : (
               problems.map((s) => (
                 <li key={s.id} className={`lv-${statuses[s.id].level}`} role={statuses[s.id].level === "danger" ? "alert" : undefined}>

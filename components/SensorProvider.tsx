@@ -3,14 +3,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DEMO_HIGH_TARGET, LEVELS, LEVEL_RANK, LIMITS, SENSORS, USE_SIMULATED_SENSORS,
-  alertText, evaluate, fetchReadings, initialSim, statusSignature, stepSim, toReading,
+  alertText, evaluate, fetchLatest, initialSim, statusSignature, stepSim, toReading,
   type AlertEvent, type Level, type Reading, type SensorId, type SensorStatus, type SimState,
 } from "@/lib/sensors";
 
-// v2: the sensors changed from two nodes to one temperature and one humidity sensor, so old events no longer fit.
-const K_HISTORY = "ms-alert-history-v2";
+// v3: a smoke sensor was added, so older events no longer fit.
+const K_HISTORY = "ms-alert-history-v3";
 const SIM_EVERY_MS = 3000; // simulated sensors report this often
-const REAL_EVERY_MS = 5000; // real sensors are asked this often
+const REAL_EVERY_MS = 15000; // real sensors are asked this often (the gateway posts every 10-60 s)
 const TOAST_MS = 10000;
 
 export type DemoAction = "high" | "offline" | "normal";
@@ -23,6 +23,7 @@ type SensorState = {
   now: number; // updated every second
   readings: Readings;
   statuses: Record<SensorId, SensorStatus>;
+  feedError: string | null; // why the real readings could not be fetched (null = fine or simulated)
   alertCount: number; // sensors that are not "ok"
   history: AlertEvent[];
   toasts: Toast[];
@@ -64,6 +65,7 @@ export function SensorProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(0);
   const [readings, setReadings] = useState<Readings>({});
+  const [feedError, setFeedError] = useState<string | null>(null);
   const [history, setHistory] = useState<AlertEvent[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -106,19 +108,23 @@ export function SensorProvider({ children }: { children: ReactNode }) {
         putReadings(next);
       }, SIM_EVERY_MS);
     } else {
-      feed = setInterval(async () => {
+      const pull = async () => {
         try {
-          const list = await fetchReadings();
+          const list = await fetchLatest();
+          setFeedError(null);
           if (!list.length) return;
           const next: Readings = { ...readingsRef.current };
           list.forEach((r) => {
             if (isSensorId(r.sensorId)) next[r.sensorId] = r;
           });
           putReadings(next);
-        } catch {
-          /* keep the last readings; a sensor shows offline once its reading is old enough */
+        } catch (e) {
+          // keep the last readings; a sensor shows offline once its reading is old enough
+          setFeedError(e instanceof Error && e.message ? e.message : "ดึงข้อมูลเซนเซอร์ไม่ได้");
         }
-      }, REAL_EVERY_MS);
+      };
+      void pull();
+      feed = setInterval(pull, REAL_EVERY_MS);
     }
 
     const clock = setInterval(() => setNow(Date.now()), 1000);
@@ -193,7 +199,7 @@ export function SensorProvider({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider
-      value={{ ready, simulated: USE_SIMULATED_SENSORS, now, readings, statuses, alertCount, history, toasts, dismissToast, demo }}
+      value={{ ready, simulated: USE_SIMULATED_SENSORS, now, readings, statuses, feedError, alertCount, history, toasts, dismissToast, demo }}
     >
       {children}
     </Ctx.Provider>
