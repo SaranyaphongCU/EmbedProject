@@ -110,6 +110,6 @@ motor/ultrasonic gateway is still the sketch on `main`). Merging this gateway wi
    library needs the STA interface, change `peer.ifidx` in `gateway.ino`).
 2. The Apps Script POST still works with verified TLS (the bundle symbol links; the handshake itself is untested). If the script answers with a
    redirect the code accepts HTTP 302 as success (kept from v1) and logs a warning.
-3. Sheet columns: A..J as before (J is the raw JSON), new **K smoke, L LDR, M status_flags**. Add the headers by hand.
+3. Sheet columns: A..J as before (J is the raw JSON), new **K temperature, L humidity, M distance, N smoke, O LDR (0/1), P status_flags** (K-M are empty when that sensor failed). Add the headers by hand.
 4. `monitor` output: stack minimums above a few hundred bytes, heap not shrinking over an hour.
 5. Camera OTA needs a partition scheme with two app slots.

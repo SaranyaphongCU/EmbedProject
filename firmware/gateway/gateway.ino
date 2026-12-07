@@ -259,9 +259,10 @@ static int getRSSI() {
 }
 
 // Columns: A time, B gateway id, C node id, D gateway rssi, E node rssi,
-// F-I unchanged placeholders (0), J raw JSON, K smoke, L ldr, M status_flags.
-// Values that are invalid (flag set) are left empty in the raw JSON as null and are
-// never written as 0.
+// F-I unchanged placeholders (0), J raw JSON, K temperature, L humidity, M distance,
+// N smoke, O ldr, P status_flags.
+// A value whose sensor failed (flag set) is null in the raw JSON and an empty cell in
+// K-M; it is never written as 0.
 static void addTelemetryRow(FirebaseJson &valueRange, int rowIndex, const TelemetryRecord &r, int gateway_rssi) {
   char path[32];
   char timeStr[25];
@@ -304,9 +305,18 @@ static void addTelemetryRow(FirebaseJson &valueRange, int rowIndex, const Teleme
   setFieldNum(7, 0);
   setFieldNum(8, 0);
   setField(9, rawJson);
-  setFieldNum(10, t.smoke);
-  setFieldNum(11, t.ldr);
-  setFieldNum(12, t.status_flags);
+  if (t.status_flags & MS_FLAG_DHT_FAIL) {
+    setField(10, "");
+    setField(11, "");
+  } else {
+    setFieldNum(10, t.temperature);
+    setFieldNum(11, t.humidity);
+  }
+  if (t.status_flags & MS_FLAG_DIST_FAIL) setField(12, "");
+  else setFieldNum(12, t.distance);
+  setFieldNum(13, t.smoke);
+  setFieldNum(14, t.ldr);
+  setFieldNum(15, t.status_flags);
 }
 
 // --------------------------------------------------------------------------
