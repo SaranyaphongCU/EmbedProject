@@ -3,12 +3,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   DEMO_HIGH_TARGET, LEVELS, LEVEL_RANK, LIMITS, SENSORS, USE_SIMULATED_SENSORS,
-  alertText, evaluate, evaluatePresence, fetchLatest, initialSim, statusSignature, stepSim, toReading,
-  type AlertEvent, type DistanceSample, type Level, type PresenceState, type Reading, type SensorId, type SensorStatus, type SimState,
+  alertText, evaluate, fetchReadings, initialSim, statusSignature, stepSim, toReading,
+  type AlertEvent, type Level, type Reading, type SensorId, type SensorStatus, type SimState,
 } from "@/lib/sensors";
 
-// v3: a smoke sensor was added, so older events no longer fit.
-const K_HISTORY = "ms-alert-history-v3";
+// v2: the sensors changed from two nodes to one temperature and one humidity sensor, so old events no longer fit.
+const K_HISTORY = "ms-alert-history-v2";
 const SIM_EVERY_MS = 3000; // simulated sensors report this often
 const REAL_EVERY_MS = 5000; // real sensors are asked this often
 const TOAST_MS = 10000;
@@ -23,13 +23,11 @@ type SensorState = {
   now: number; // updated every second
   readings: Readings;
   statuses: Record<SensorId, SensorStatus>;
-  presence: PresenceState; // HC-SR04: is someone in front of the shelf
   alertCount: number; // sensors that are not "ok"
   history: AlertEvent[];
   toasts: Toast[];
   dismissToast: (id: number) => void;
   demo: (sensorId: SensorId, action: DemoAction) => void; // only does anything while simulated
-  demoPresence: () => void; // flips the simulated person in front of the shelf
 };
 
 const Ctx = createContext<SensorState | null>(null);
@@ -66,8 +64,6 @@ export function SensorProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(0);
   const [readings, setReadings] = useState<Readings>({});
-  const [distances, setDistances] = useState<DistanceSample[]>([]);
-  const simPersonRef = useRef(false);
   const [history, setHistory] = useState<AlertEvent[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -98,9 +94,7 @@ export function SensorProvider({ children }: { children: ReactNode }) {
         start[s.id] = toReading(s.id, sim, Date.now());
       });
       putReadings(start);
-      setDistances([{ cm: 240, at: Date.now() }]);
       feed = setInterval(() => {
-        setDistances([{ cm: simPersonRef.current ? 45 : 240, at: Date.now() }]);
         const next: Readings = { ...readingsRef.current };
         SENSORS.forEach((s) => {
           const sim = sims.current[s.id];
@@ -112,22 +106,19 @@ export function SensorProvider({ children }: { children: ReactNode }) {
         putReadings(next);
       }, SIM_EVERY_MS);
     } else {
-      const pull = async () => {
+      feed = setInterval(async () => {
         try {
-          const latest = await fetchLatest();
-          setDistances(latest.distances);
-          if (!latest.readings.length) return;
+          const list = await fetchReadings();
+          if (!list.length) return;
           const next: Readings = { ...readingsRef.current };
-          latest.readings.forEach((r) => {
+          list.forEach((r) => {
             if (isSensorId(r.sensorId)) next[r.sensorId] = r;
           });
           putReadings(next);
         } catch {
           /* keep the last readings; a sensor shows offline once its reading is old enough */
         }
-      };
-      void pull();
-      feed = setInterval(pull, REAL_EVERY_MS);
+      }, REAL_EVERY_MS);
     }
 
     const clock = setInterval(() => setNow(Date.now()), 1000);
@@ -143,8 +134,6 @@ export function SensorProvider({ children }: { children: ReactNode }) {
     SENSORS.forEach((s) => (out[s.id] = evaluate(s.id, readings[s.id], now)));
     return out;
   }, [readings, now]);
-
-  const presence = useMemo(() => evaluatePresence(distances, now), [distances, now]);
 
   const alertCount = SENSORS.filter((s) => statuses[s.id].level !== "ok").length;
 
@@ -202,15 +191,9 @@ export function SensorProvider({ children }: { children: ReactNode }) {
     [putReadings],
   );
 
-  const demoPresence = useCallback(() => {
-    if (!USE_SIMULATED_SENSORS) return;
-    simPersonRef.current = !simPersonRef.current;
-    setDistances([{ cm: simPersonRef.current ? 45 : 240, at: Date.now() }]);
-  }, []);
-
   return (
     <Ctx.Provider
-      value={{ ready, simulated: USE_SIMULATED_SENSORS, now, readings, statuses, presence, alertCount, history, toasts, dismissToast, demo, demoPresence }}
+      value={{ ready, simulated: USE_SIMULATED_SENSORS, now, readings, statuses, alertCount, history, toasts, dismissToast, demo }}
     >
       {children}
     </Ctx.Provider>

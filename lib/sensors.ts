@@ -5,16 +5,15 @@
 // true  = readings are made up by the simulator below (no real sensor needed).
 // false = readings come from fetchReadings() at the bottom of this file. Wire that up first, or both
 //         sensors show as offline.
-export const USE_SIMULATED_SENSORS = false;
+export const USE_SIMULATED_SENSORS = true;
 
-export type SensorId = "temp" | "humidity" | "smoke";
+export type SensorId = "temp" | "humidity";
 export type SensorInfo = { id: SensorId; name: string };
 
 // The shelf has one temperature sensor and one humidity sensor. Each is judged (and can go offline) on its own.
 export const SENSORS: SensorInfo[] = [
   { id: "temp", name: "อุณหภูมิ" },
   { id: "humidity", name: "ความชื้น" },
-  { id: "smoke", name: "ควัน" },
 ];
 
 export const LIMITS = {
@@ -22,11 +21,6 @@ export const LIMITS = {
   tempDanger: [16, 32], // °C: outside this is danger
   humiditySafe: [40, 60], // %RH
   humidityDanger: [30, 70], // %RH
-  // Smoke sensor, raw 12-bit ADC value (0-4095, higher = more smoke). These are starting values: look at the
-  // N column of the sheet in clean air and set smokeWarn a good margin above it.
-  smokeWarn: 1500,
-  smokeDanger: 2500,
-  smokeScaleMax: 4095,
   offlineAfterMs: 5 * 60 * 1000, // no reading for this long = offline
   scale: { min: 10, max: 45 }, // thermometer range in °C
   historySize: 10, // alert events kept
@@ -36,7 +30,7 @@ export const LIMITS = {
 // value is in °C for the temperature sensor and in % for the humidity sensor; at is the time in ms.
 export type Reading = { sensorId: SensorId; value: number; at: number };
 export type Level = "ok" | "warn" | "danger" | "offline";
-export type Problem = "hot" | "cold" | "humid" | "dry" | "smoke" | "offline";
+export type Problem = "hot" | "cold" | "humid" | "dry" | "offline";
 export type SensorStatus = { level: Level; problems: Problem[] };
 export type AlertEvent = { id: string; at: number; sensorId: SensorId; level: Level; text: string };
 
@@ -49,12 +43,6 @@ export const LEVEL_RANK: Record<Level, number> = { ok: 0, warn: 1, danger: 2, of
 // ---------- alert rules ----------
 export function evaluate(sensorId: SensorId, reading: Reading | undefined, now: number): SensorStatus {
   if (!reading || now - reading.at > LIMITS.offlineAfterMs) return { level: "offline", problems: ["offline"] };
-
-  if (sensorId === "smoke") {
-    if (reading.value >= LIMITS.smokeDanger) return { level: "danger", problems: ["smoke"] };
-    if (reading.value >= LIMITS.smokeWarn) return { level: "warn", problems: ["smoke"] };
-    return { level: "ok", problems: [] };
-  }
 
   const isTemp = sensorId === "temp";
   const safe = isTemp ? LIMITS.tempSafe : LIMITS.humiditySafe;
@@ -82,7 +70,6 @@ const ADVICE: Record<Problem, (r: Reading | undefined) => string> = {
   cold: (r) => `เย็นเกินไป${r ? ` (${r.value.toFixed(1)} °C)` : ""} ปรับแอร์ให้อุ่นขึ้น`,
   humid: (r) => `ชื้นเกินไป${r ? ` (${r.value}%)` : ""} ใส่สารดูดความชื้นหรือเปิดพัดลม`,
   dry: (r) => `แห้งเกินไป${r ? ` (${r.value}%)` : ""} วางภาชนะใส่น้ำไว้ใกล้ชั้นเพื่อเพิ่มความชื้น`,
-  smoke: (r) => `พบควันหรือก๊าซ${r ? ` (ค่า ${r.value})` : ""} ตรวจหาแหล่งไฟหรือควันและระบายอากาศทันที`,
   offline: () => "ไม่ได้รับข้อมูล ตรวจไฟเลี้ยงและ Wi-Fi ของเซนเซอร์",
 };
 
@@ -116,7 +103,6 @@ export type SimState = {
 const SIM: Record<SensorId, { base: number; noise: number; min: number; max: number }> = {
   temp: { base: 25.4, noise: 0.12, min: 5, max: 50 },
   humidity: { base: 52, noise: 0.6, min: 5, max: 98 },
-  smoke: { base: 300, noise: 25, min: 0, max: 4095 },
 };
 
 export function initialSim(id: SensorId): SimState {
@@ -136,41 +122,13 @@ export function toReading(id: SensorId, s: SimState, at: number): Reading {
 }
 
 // Where the demo buttons send a sensor to make it "too high".
-export const DEMO_HIGH_TARGET: Record<SensorId, number> = { temp: 34, humidity: 75, smoke: 3000 };
-
-// ---------- presence (HC-SR04) ----------
-// The ultrasonic sensor measures the distance to whatever is in front of the shelf. Closer than this counts as
-// "someone is there". Set it to a little less than the distance to the wall or the opposite side of the aisle.
-export const PRESENCE_MAX_CM = 100;
-
-export type DistanceSample = { cm: number | null; at: number }; // cm is null when no echo came back
-export type PresenceState = {
-  state: "present" | "absent" | "unknown";
-  cm: number | null; // the latest distance
-  at: number | null; // when it was measured
-  lastPresentAt: number | null; // the newest sample that counted as "someone there"
-};
-
-export function evaluatePresence(samples: DistanceSample[], now: number): PresenceState {
-  const sorted = [...samples].sort((a, b) => a.at - b.at);
-  const newest = sorted[sorted.length - 1];
-  let lastPresentAt: number | null = null;
-  for (const s of sorted) if (s.cm !== null && s.cm < PRESENCE_MAX_CM) lastPresentAt = s.at;
-  if (!newest || now - newest.at > LIMITS.offlineAfterMs) return { state: "unknown", cm: null, at: newest?.at ?? null, lastPresentAt };
-  // A missing distance means the echo did not come back (out of range or a sensor fault); it is not claimed
-  // to mean "nobody", so the card says "no distance data".
-  if (newest.cm === null) return { state: "unknown", cm: null, at: newest.at, lastPresentAt };
-  return { state: newest.cm < PRESENCE_MAX_CM ? "present" : "absent", cm: newest.cm, at: newest.at, lastPresentAt };
-}
+export const DEMO_HIGH_TARGET: Record<SensorId, number> = { temp: 34, humidity: 75 };
 
 // ---------- real sensors ----------
-// Used when USE_SIMULATED_SENSORS is false. Asks our own route /api/sensors, which reads the Google Sheet the gateway
-// writes to (see app/api/sensors/route.ts and .env.example).
-export type Latest = { readings: Reading[]; distances: DistanceSample[] };
-
-export async function fetchLatest(): Promise<Latest> {
-  const res = await fetch("/api/sensors", { cache: "no-store" });
-  if (!res.ok) throw new Error(`sensors ${res.status}`);
-  const data = await res.json();
-  return { readings: Array.isArray(data.readings) ? data.readings.map((r: { sensorId: SensorId; value: number; at: number }) => ({ sensorId: r.sensorId, value: r.value, at: r.at })) : [], distances: Array.isArray(data.distances) ? data.distances : [] };
+// Used when USE_SIMULATED_SENSORS is false. Replace the body with a request that returns the latest reading of
+// each sensor, for example GET <apiBase>?action=get_readings -> [{ sensorId: "temp", value: 26.4, at: 1731650000000 },
+// { sensorId: "humidity", value: 52, at: 1731650000000 }].
+// Until then it returns nothing, so both sensors show as offline (which is true: nothing is reporting).
+export async function fetchReadings(): Promise<Reading[]> {
+  return [];
 }
