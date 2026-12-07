@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net" agent="ChatGPT">
   <diagram id="magic-shelf-updated" name="System Architecture">
-    <mxGraphModel dx="1423" dy="784" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1100" math="0" shadow="0">
+    <mxGraphModel dx="773" dy="426" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1100" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -29,19 +29,19 @@
           <mxGeometry height="72" width="230" x="45" y="171.5" as="geometry" />
         </mxCell>
         <mxCell id="dht" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F6FA;strokeColor=#8B9CAF;strokeWidth=1.5;fontSize=13;fontColor=#243447;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;DHT22&lt;/b&gt;&lt;br&gt;Temperature &amp; humidity" vertex="1">
-          <mxGeometry height="52" width="230" x="45" y="400" as="geometry" />
+          <mxGeometry height="52" width="230" x="45" y="475" as="geometry" />
         </mxCell>
         <mxCell id="hc" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F6FA;strokeColor=#8B9CAF;strokeWidth=1.5;fontSize=13;fontColor=#243447;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;HC-SR04P&lt;/b&gt;&lt;br&gt;Ultrasonic distance" vertex="1">
-          <mxGeometry height="52" width="230" x="45" y="335" as="geometry" />
+          <mxGeometry height="52" width="230" x="45" y="410" as="geometry" />
         </mxCell>
         <mxCell id="limit" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F6FA;strokeColor=#8B9CAF;strokeWidth=1.5;fontSize=13;fontColor=#243447;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;Limit Switch&lt;/b&gt;&lt;br&gt;Detects Default (Home position)" vertex="1">
-          <mxGeometry height="52" width="230" x="45" y="465" as="geometry" />
+          <mxGeometry height="52" width="230" x="45" y="540" as="geometry" />
         </mxCell>
         <mxCell id="cam_board" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EAF3FF;strokeColor=#6C9ED6;strokeWidth=1.5;fontSize=13;fontColor=#1D4268;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;ESP32-CAM&lt;/b&gt;&lt;br&gt;Capture book image&lt;br&gt;Send image to gateway / cloud" vertex="1">
           <mxGeometry height="85" width="250" x="350" y="165" as="geometry" />
         </mxCell>
         <mxCell id="sensor_bus" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F6FA;strokeColor=#8B9CAF;strokeWidth=1.5;fontSize=13;fontColor=#243447;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;LOCAL SENSOR INPUTS&lt;/b&gt;&lt;br&gt;DHT22 · HC-SR04P · Limit switch" vertex="1">
-          <mxGeometry height="90" width="250" x="350" y="385" as="geometry" />
+          <mxGeometry height="90" width="250" x="350" y="460" as="geometry" />
         </mxCell>
         <mxCell id="gw" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#DDF6E8;strokeColor=#55A879;strokeWidth=2;fontSize=14;fontColor=#20583A;align=center;verticalAlign=middle;spacing=8;" value="&lt;b&gt;ESP32 GATEWAY&lt;/b&gt;&lt;div&gt;&lt;b&gt;ESP32-S3 N16R8&lt;br&gt;&lt;/b&gt;Receive image / sensor data&lt;br&gt;Communicate with cloud AI&lt;br&gt;Send target-position command&lt;/div&gt;" vertex="1">
           <mxGeometry height="150" width="250" x="705" y="260" as="geometry" />
@@ -76,30 +76,30 @@
         <mxCell id="in_hc" edge="1" parent="1" source="hc" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A8796;strokeWidth=2;endArrow=block;endFill=1;" target="sensor_bus" value="">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="305" y="361" />
-              <mxPoint x="305" y="430" />
-              <mxPoint x="335" y="430" />
+              <mxPoint x="305" y="436" />
+              <mxPoint x="305" y="505" />
+              <mxPoint x="335" y="505" />
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="in_tof" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A8796;strokeWidth=2;endArrow=block;endFill=1;" target="sensor_bus" value="">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="305" y="426" />
-              <mxPoint x="305" y="430" />
-              <mxPoint x="335" y="430" />
+              <mxPoint x="305" y="501" />
+              <mxPoint x="305" y="505" />
+              <mxPoint x="335" y="505" />
             </Array>
-            <mxPoint x="275" y="426" as="sourcePoint" />
+            <mxPoint x="275" y="501" as="sourcePoint" />
           </mxGeometry>
         </mxCell>
         <mxCell id="in_ir" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A8796;strokeWidth=2;endArrow=block;endFill=1;" target="sensor_bus" value="">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="305" y="491" />
-              <mxPoint x="305" y="430" />
-              <mxPoint x="335" y="430" />
+              <mxPoint x="305" y="566" />
+              <mxPoint x="305" y="505" />
+              <mxPoint x="335" y="505" />
             </Array>
-            <mxPoint x="275" y="491" as="sourcePoint" />
+            <mxPoint x="275" y="566" as="sourcePoint" />
           </mxGeometry>
         </mxCell>
         <mxCell id="cam_to_camboard" edge="1" parent="1" source="camera_in" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#377DB8;strokeWidth=2;endArrow=block;endFill=1;" target="cam_board" value="Image">
@@ -122,10 +122,10 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="s3_to_gw" edge="1" parent="1" source="sensor_bus" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#299A70;strokeWidth=2;endArrow=block;endFill=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;" target="gw" value="Sensor data">
-          <mxGeometry relative="1" x="-0.027" as="geometry">
+          <mxGeometry relative="1" x="-0.0308" as="geometry">
             <mxPoint as="offset" />
             <Array as="points">
-              <mxPoint x="640" y="430" />
+              <mxPoint x="640" y="505" />
               <mxPoint x="640" y="350" />
             </Array>
             <mxPoint x="600" y="599.9999999999998" as="sourcePoint" />
@@ -251,6 +251,32 @@
             </Array>
             <mxPoint x="1000" y="340" as="sourcePoint" />
             <mxPoint x="1070" y="320" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ueQb5AeQbzM05fWF4D8q-1" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F6FA;strokeColor=#8B9CAF;strokeWidth=1.5;fontSize=13;fontColor=#243447;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;MQ-2&lt;/b&gt;&lt;div&gt;Detect Smoke&lt;/div&gt;" vertex="1">
+          <mxGeometry height="52" width="230" x="45" y="605" as="geometry" />
+        </mxCell>
+        <mxCell id="ueQb5AeQbzM05fWF4D8q-2" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3F6FA;strokeColor=#8B9CAF;strokeWidth=1.5;fontSize=13;fontColor=#243447;align=center;verticalAlign=middle;spacing=7;" value="&lt;b&gt;LDR Light&lt;/b&gt;" vertex="1">
+          <mxGeometry height="52" width="230" x="45" y="351.5" as="geometry" />
+        </mxCell>
+        <mxCell id="ueQb5AeQbzM05fWF4D8q-5" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A8796;strokeWidth=2;endArrow=block;endFill=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="sensor_bus" value="">
+          <mxGeometry relative="1" x="-0.28" as="geometry">
+            <Array as="points">
+              <mxPoint x="305" y="380" />
+              <mxPoint x="305" y="505" />
+            </Array>
+            <mxPoint x="275" y="380" as="sourcePoint" />
+            <mxPoint x="350" y="449" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ueQb5AeQbzM05fWF4D8q-7" edge="1" parent="1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7A8796;strokeWidth=2;endArrow=block;endFill=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="sensor_bus" value="">
+          <mxGeometry relative="1" x="-0.32" as="geometry">
+            <Array as="points">
+              <mxPoint x="305" y="630" />
+              <mxPoint x="305" y="505" />
+            </Array>
+            <mxPoint x="275" y="630" as="sourcePoint" />
+            <mxPoint x="350" y="569" as="targetPoint" />
           </mxGeometry>
         </mxCell>
       </root>

@@ -25,3 +25,4 @@ next-env.d.ts
 secrets.h
 firmware/src/secrets.h
 firmware/.pio/
+ProjectBackend.gs
