@@ -2,8 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { shelfApi } from "@/lib/api";
+import { notifyPick } from "@/lib/notify";
 import { applyEdits, checkEdit, editKey, expandLegacyEdits, normalizeBooks, normalizeEdits, stripEditMeta } from "@/lib/books";
-import { notifyScan } from "@/lib/notify";
 import type { Book, BookEdit, Busy, LogEntry, Settings, SortBy, Status } from "@/lib/types";
 
 // ---------- storage (every access guarded: it can throw or come back empty) ----------
@@ -44,7 +44,7 @@ type ShelfState = {
   status: Status;
   setSortBy: (s: SortBy) => void;
   updateSettings: (patch: Partial<Settings>) => void;
-  run: (kind: "pick" | "scan", book?: Book) => void;
+  run: (kind: "pick" | "view", book?: Book) => void;
   exportData: () => void;
   importData: (file: File) => void;
   clearStats: () => void;
@@ -125,7 +125,7 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     LS.set(K_SET, next);
   }, []);
 
-  const run = useCallback((kind: "pick" | "scan", book?: Book) => {
+  const run = useCallback((kind: "pick" | "view", book?: Book) => {
     if (busyRef.current) return; // only one job at a time
     if (kind === "pick" && !book) return;
     const job: Busy = { kind, id: book?.id };
@@ -133,12 +133,12 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     setBusy(job);
     setStatus({
       spin: true,
-      text: kind === "scan" ? "กำลังสั่งให้ชั้นแสกนหนังสือ…" : `ชั้นกำลังนำเล่ม “${book!.title}” ออกมา (ช่อง ${book!.slot})`,
+      text: kind === "view" ? "กำลังโหลดรายชื่อหนังสือบนชั้น…" : `กำลังส่งคำสั่งให้ชั้นนำเล่ม “${book!.title}” ออกมา (ช่อง ${book!.slot})`,
     });
 
     const api = shelfApi(settingsRef.current);
     // The shelf looks a book up by the title it reported, so send that, not the user's edited text.
-    const request = kind === "scan" ? api.scan() : api.pick(book!.origTitle !== undefined ? { ...book!, title: book!.origTitle } : book!);
+    const request = kind === "view" ? api.view() : api.pick(book!.origTitle !== undefined ? { ...book!, title: book!.origTitle } : book!);
     request
       .then((res) => {
         if (kind === "pick") {
@@ -146,7 +146,14 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
           logRef.current = next;
           setLog(next);
           LS.set(K_LOG, next);
-          setStatus({ text: `เสร็จแล้ว: นำเล่ม “${book!.title}” ออกมาแล้ว` });
+          setStatus({ text: `ส่งคำสั่งแล้ว: ชั้นกำลังนำเล่ม “${book!.title}” ออกมา` });
+          // Tell Discord (the title as the user sees it). It runs on its own, so a slow or failing Discord never
+          // keeps the buttons locked.
+          void notifyPick(book!.title).then((result) => {
+            if (result !== "sent" && result !== "error") return; // not set up, or sent a moment ago: stay quiet
+            const note = result === "sent" ? " · ส่งแจ้งเตือน Discord แล้ว" : " · ส่งแจ้งเตือน Discord ไม่สำเร็จ";
+            setStatus((st) => (st && st.text.startsWith("ส่งคำสั่งแล้ว") && !st.text.includes("Discord") ? { ...st, text: st.text + note } : st));
+          });
         } else {
           const scanned = normalizeBooks(res && res.books);
           let count = booksRef.current.length;
@@ -156,19 +163,7 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
             LS.set(K_BOOKS, scanned);
             count = scanned.length;
           }
-          setStatus({ text: `แสกนเสร็จแล้ว พบหนังสือ ${count} เล่ม` });
-
-          // Tell Discord which books were just scanned (real scans only: test mode returns no list). It runs on its
-          // own, so a slow or failing Discord never keeps the buttons locked.
-          if (res && res.books !== undefined && scanned.length) {
-            const titles = applyEdits(scanned, editsRef.current).map((b) => b.title); // the names the user sees
-            void notifyScan(titles).then((result) => {
-              if (result !== "sent" && result !== "error") return; // not set up, or sent a moment ago: stay quiet
-              const note = result === "sent" ? " · ส่งแจ้งเตือน Discord แล้ว" : " · ส่งแจ้งเตือน Discord ไม่สำเร็จ";
-              // only add the note if the status line still shows this scan
-              setStatus((s) => (s && s.text.startsWith("แสกนเสร็จแล้ว") && !s.text.includes("Discord") ? { ...s, text: s.text + note } : s));
-            });
-          }
+          setStatus({ text: `ชั้นหนังสือตอนนี้ มีหนังสือ ${count} เล่ม` });
         }
       })
       .catch((e: unknown) => {

@@ -30,6 +30,11 @@ export function formatScanMessage(titles: string[]): string {
   return text.trim();
 }
 
+// "Book XXX was taken off the shelf." The title is untrusted text (it comes from a photo of spines or an edit box).
+export function formatPickMessage(title: string): string {
+  return `ทำการเลือกหนังสือ ${escapeDiscord(title).slice(0, 200) || "(ไม่มีชื่อ)"} ออกจากชั้น`;
+}
+
 // Never throws. Returns true when Discord accepted the message (it answers 204 with no body).
 export async function postToDiscord(webhookUrl: string, text: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   if (!DISCORD_WEBHOOK_PATTERN.test(webhookUrl)) {

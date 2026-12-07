@@ -20,6 +20,7 @@ export function shelfApi(settings: Settings) {
       await sleep(2000);
       return {};
     }
+    if (b.x === undefined) throw new Error("ชั้นไม่ได้ส่งตำแหน่งของหนังสือเล่มนี้มา กด “ดูชั้นหนังสือ” ใหม่");
     const base = getBaseUrl();
 
     const payload = {
@@ -49,41 +50,21 @@ export function shelfApi(settings: Settings) {
     }
   }
 
-  // 2. สั่งถ่ายรูปใหม่ + ดึงรายชื่อหนังสือล่าสุด (POST scan_shelf -> รอประมวลผล -> GET get_books)
-  async function scanAndFetchBooks(): Promise<ScanReply> {
+  // 2. ดึงรายชื่อหนังสือปัจจุบันจาก Google Sheets (GET get_books) ใช้กับปุ่ม "ดูชั้นหนังสือ"
+  async function fetchBooks(): Promise<ScanReply> {
     if (settings.mode === "test") {
       await sleep(2000);
       return {};
     }
     const base = getBaseUrl();
 
-    // ขั้นตอน A: ส่งคำสั่ง scan_shelf ไปที่ Backend เพื่อสั่ง ESP32-CAM ถ่ายรูป
-    let triggerRes: Response;
-    try {
-      triggerRes = await fetch(base, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "scan_shelf" }),
-      });
-    } catch {
-      throw new Error("สั่งสแกนชั้นหนังสือไม่ได้ (ตรวจที่อยู่ API และสิทธิ์การ Deploy)");
-    }
-
-    if (!triggerRes.ok) {
-      throw new Error(`สั่งสแกนผิดพลาด (${triggerRes.status})`);
-    }
-
-    // ขั้นตอน B: รอให้กล้องถ่ายภาพ -> อัปโหลด -> Gemini วิเคราะห์ลง Sheets (ปรับเวลาเพิ่มได้หากเน็ตช้า)
-    await sleep(6000);
-
-    // ขั้นตอน C: ดึงรายชื่อหนังสือชุดใหม่จาก Google Sheets มาอัปเดตหน้าเว็บ
     let res: Response;
     try {
       res = await fetch(`${base}?action=get_books`, {
         method: "GET",
       });
     } catch {
-      throw new Error("ดึงรายชื่อหนังสือหลังสแกนไม่สำเร็จ");
+      throw new Error("เชื่อมต่อชั้นไม่ได้ (ตรวจที่อยู่ API และสิทธิ์การ Deploy)");
     }
 
     if (!res.ok) throw new Error(`ชั้นตอบกลับผิดพลาด (${res.status})`);
@@ -101,8 +82,8 @@ export function shelfApi(settings: Settings) {
           type: item.type || "หนังสือทั่วไป",
           genre: item.genre || "ทั่วไป",
           cover: "",
-          x: Number(item.x) || 0,
-          y: Number(item.y) || 0,
+          x: item.x === "" || item.x === null || item.x === undefined || !Number.isFinite(Number(item.x)) ? undefined : Number(item.x),
+          y: item.y === "" || item.y === null || item.y === undefined || !Number.isFinite(Number(item.y)) ? undefined : Number(item.y),
         };
       });
 
@@ -112,8 +93,31 @@ export function shelfApi(settings: Settings) {
     }
   }
 
+  // ถ่ายรูปใหม่ก่อน (POST scan_shelf) รอประมวลผล แล้วค่อยดึงรายชื่อ ยังไม่มีปุ่มใช้งาน
+  async function scanAndFetchBooks(): Promise<ScanReply> {
+    if (settings.mode === "test") {
+      await sleep(2000);
+      return {};
+    }
+    const base = getBaseUrl();
+    let triggerRes: Response;
+    try {
+      triggerRes = await fetch(base, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "scan_shelf" }),
+      });
+    } catch {
+      throw new Error("สั่งสแกนชั้นหนังสือไม่ได้ (ตรวจที่อยู่ API และสิทธิ์การ Deploy)");
+    }
+    if (!triggerRes.ok) throw new Error(`สั่งสแกนผิดพลาด (${triggerRes.status})`);
+    await sleep(6000); // camera shoots -> uploads -> Gemini writes to Sheets
+    return fetchBooks();
+  }
+
   return {
     pick: (b: Book) => pickBook(b),
+    view: () => fetchBooks(),
     scan: () => scanAndFetchBooks(),
   };
 }

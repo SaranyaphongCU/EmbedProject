@@ -38,7 +38,7 @@ export function Shelf() {
   const typeCounts: Record<string, number> = {};
   list.forEach((b) => (typeCounts[b.type] = (typeCounts[b.type] || 0) + 1));
 
-  const scanning = busy?.kind === "scan";
+  const viewing = busy?.kind === "view";
 
   return (
     <section>
@@ -54,12 +54,12 @@ export function Shelf() {
           </div>
         </div>
         <div className="ctl-right">
-          <button className="btn scan" disabled={!!busy} onClick={() => run("scan")}>
+          <button className="btn scan" disabled={!!busy} onClick={() => run("view")}>
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
               <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.4" />
               <path d="M15.5 15.5L21 21" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
             </svg>
-            <span>{scanning ? "กำลังแสกน…" : "แสกน"}</span>
+            <span>{viewing ? "กำลังโหลด…" : "ดูชั้นหนังสือ"}</span>
           </button>
           <button
             className="btn ghost"
