@@ -16,7 +16,7 @@ E4 (Reliable communication — 2 คะแนน): มีระบบ ACK/retry 
 - https://github.com/SaranyaphongCU/EmbedProject/blob/webapp-peem/firmware/gateway/gateway.ino#L422
 - https://github.com/SaranyaphongCU/EmbedProject/blob/webapp-peem/firmware/gateway/gateway.ino#L632
 
-E5 (Security — 1 คะแนน): เชื่อมต่อ cloud แบบเข้ารหัส/ยืนยันตัวตน แต่ยังอยู่ในระดับบางส่วนหรือมีจุดที่ต้องปรับปรุงเพิ่มเติม
+E5 (Security — 2 คะแนน): เชื่อมต่อ cloud แบบเข้ารหัส/ยืนยันตัวตน แต่ยังอยู่ในระดับบางส่วนหรือมีจุดที่ต้องปรับปรุงเพิ่มเติม
 - https://github.com/SaranyaphongCU/EmbedProject/blob/webapp-peem/firmware/gateway/gateway.ino#L352
 
 E6 (OTA update — 2 คะแนน): รองรับการอัปเดตเฟิร์มแวร์ผ่านระบบ Over-the-Air บน gateway และสาธิตการทำงานได้
