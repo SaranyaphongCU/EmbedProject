@@ -113,6 +113,30 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     setReady(true);
   }, []);
 
+  const refreshBooks = useCallback(async () => {
+    if (settingsRef.current.mode !== "real" || !settingsRef.current.apiBase) return;
+    try {
+      const url = `${settingsRef.current.apiBase}${settingsRef.current.apiBase.includes("?") ? "&" : "?"}action=get_books`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const latest = normalizeBooks(data);
+      if (latest.length) {
+        booksRef.current = latest;
+        setBooks(latest);
+        LS.set(K_BOOKS, latest);
+      }
+    } catch {
+      /* หากดึงไม่สำเร็จ ให้ใช้ข้อมูลเดิมใน localStorage ไปก่อน */
+    }
+  }, []);
+
+  // ดึงรายชื่อหนังสือล่าสุดจาก Google Sheets ทันทีที่เปิดหน้าเว็บ (หลังอ่าน localStorage เสร็จ)
+  useEffect(() => {
+    if (!ready) return;
+    void refreshBooks();
+  }, [ready, settings.mode, settings.apiBase, refreshBooks]);
+
   const setSortBy = useCallback((s: SortBy) => {
     setSortByState(s);
     LS.set(K_SORT, s);
@@ -125,7 +149,7 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     LS.set(K_SET, next);
   }, []);
 
-  const run = useCallback((kind: "pick" | "scan", book?: Book) => {
+  const run = useCallback(async (kind: "pick" | "scan", book?: Book) => {
     if (busyRef.current) return; // only one job at a time
     if (kind === "pick" && !book) return;
     const job: Busy = { kind, id: book?.id };
@@ -140,7 +164,7 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
     // The shelf looks a book up by the title it reported, so send that, not the user's edited text.
     const request = kind === "scan" ? api.scan() : api.pick(book!.origTitle !== undefined ? { ...book!, title: book!.origTitle } : book!);
     request
-      .then((res) => {
+      .then(async (res) => {
         if (kind === "pick") {
           const next = [...logRef.current, { id: book!.id, t: Date.now() }];
           logRef.current = next;
@@ -162,6 +186,9 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
             setBooks(scanned);
             LS.set(K_BOOKS, scanned);
             count = scanned.length;
+          } else {
+            await refreshBooks();
+            count = booksRef.current.length;
           }
           setStatus({ text: `แสกนเสร็จแล้ว พบหนังสือ ${count} เล่ม` });
 
@@ -184,7 +211,7 @@ export function ShelfProvider({ children }: { children: ReactNode }) {
         busyRef.current = null;
         setBusy(null);
       });
-  }, []);
+  }, [refreshBooks]);
 
   const exportData = useCallback(() => {
     const payload = {

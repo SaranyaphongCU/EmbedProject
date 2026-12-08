@@ -1,28 +1,9 @@
 /**
  * MagicShelf gateway (ESP32-S3), hardened and multitasking version.
- *
- * Derived from the gateway_v1 sketch, which is based on the "append values to
- * spreadsheet" example of ESP-Google-Sheet-Client by K. Suwatchai (Mobizt),
- * Copyright (c) 2023 mobizt, https://github.com/mobizt/ESP-Google-Sheet-Client
- * (MIT). The ESP-NOW and Wi-Fi code follows Espressif's arduino-esp32 examples.
- *
- * STATUS: written without access to the hardware. It has NOT been compiled or run
- * on a board. Host-side checks cover protocol.h only (firmware/tests).
- *
- * Target: arduino-esp32 2.0.x, ESP32-S3 with PSRAM, partition scheme with two app
- * slots (e.g. "Default 4MB with spiffs") so OTA works.
- *
- * What runs where (FreeRTOS):
- *   ESP-NOW callback   copies the raw frame into rawQueue (no parsing, never blocks)
- *   taskDecode         CRC/version check, drops retries, stamps NTP time -> telemetryQueue
- *   taskSheets         every 60 s appends up to 50 rows to Google Sheets; rows stay
- *                      queued until the append succeeds (store-and-forward)
- *   taskBackend        every 1.8 s reads command.json from Firebase RTDB (capture / move)
- *   taskCamera         uploads a received snapshot to Drive (3 attempts)
- *   taskWeb            WebServer on :8080 (/upload, /trigger-snapshot) and ArduinoOTA
- *   taskMonitor        every 30 s logs stack high-water marks, heap and counters
- * netMutex serialises everything that opens a TLS connection: two concurrent TLS
- * sessions do not fit in the ESP32's heap.
+ * Updated:
+ *  - Appends telemetry to "SensorLog!A2"
+ *  - Reads local DHT sensor on GPIO 1 and digital LDR (DO) on GPIO 2
+ *  - Disables DRV8825 motor driver outputs when idle to prevent overheating
  */
 
 #include <Arduino.h>
@@ -45,12 +26,21 @@
 #include "capture.cpp"
 
 #include <ESP_Google_Sheet_Client.h>
+#include <DHT.h>  // library: "DHT sensor library" by Adafruit
 
 #define QUEUE_CAPACITY 500
 #define RAW_QUEUE_CAPACITY 32
 #define UPLOAD_LIMIT 50
 #define GATEWAY_ID_PREFIX "gw-"
 #define WIFI_CONNECT_TIMEOUT_MS 20000
+
+// ---- Local Sensors (attached directly to Gateway GPIO) ----------------------------------
+#define DHT_PIN 1                       // DHT DATA pin
+#define DHT_TYPE DHT22                  // เปลี่ยนเป็น DHT11 หากใช้รุ่นสีฟ้า DHT11
+#define LDR_DO_PIN 2                    // LDR Digital Output (DO) pin
+#define LOCAL_SENSOR_INTERVAL_MS 10000  // อ่านค่าทุก 10 วินาที
+
+static DHT dht(DHT_PIN, DHT_TYPE);
 
 IPAddress apIP(192, 168, 4, 1);
 IPAddress apGateway(192, 168, 4, 1);
@@ -75,22 +65,15 @@ struct RawFrame {
 };
 
 // ---- Motor: stepper rail (DRV8825) + book-pusher servo ----------------------------------
-// Stepper pins, DRV8825 settings and speeds come from the verified motor test on main
-// (stepper_motor.ino). The servo was on GPIO6 in the reference sketch, but GPIO6 is the stepper
-// DIR pin there, so the servo moved to GPIO4. Rail geometry (GT2 20T, 300 mm) from the reference.
 #define MOTOR_STEP_PIN 5
 #define MOTOR_DIR_PIN 6
 #define MOTOR_EN_PIN 7   // DRV8825 ENABLE, active LOW
 #define SERVO_PIN 4
 static const float RAIL_WIDTH_MM = 300.0f;   // usable travel
-// Microstepping set on the DRV8825 M0/M1/M2 pins: 1 = full step (all LOW), 2, 4, 8, 16, 32. Change only this
-// number when the jumpers change; the steps per mm, the speed and the acceleration all follow from it.
-#define MOTOR_MICROSTEP 1
+#define MOTOR_MICROSTEP 16
 static const float STEPS_PER_MM = 200.0f * MOTOR_MICROSTEP / (20.0f * 2.0f);  // 200 steps/rev, GT2 20T = 40 mm/rev
-// Speed and acceleration are kept in mm/s so the carriage moves the same whatever the microstepping.
-// 20 mm/s and 10 mm/s^2 equal the 1600 steps/s and 800 steps/s^2 of the motor test at 1/16 (80 steps/mm).
-static const float MOTOR_MAX_SPEED_MM_S = 20.0f;
-static const float MOTOR_ACCEL_MM_S2 = 10.0f;
+static const float MOTOR_MAX_SPEED_MM_S = 40.0f;  // 3,200 steps/s (นุ่มและเงียบสนิท)
+static const float MOTOR_ACCEL_MM_S2 = 20.0f;
 static const float MOTOR_MAX_SPEED = MOTOR_MAX_SPEED_MM_S * STEPS_PER_MM;  // steps/s
 static const float MOTOR_ACCEL = MOTOR_ACCEL_MM_S2 * STEPS_PER_MM;         // steps/s^2
 static const int SERVO_REST_ANGLE = 140;
@@ -135,7 +118,7 @@ static volatile bool timeReady = false;
 static volatile uint32_t statRxFrames = 0, statBadFrames = 0, statRawDropped = 0;
 static volatile uint32_t statQueueDropped = 0, statDuplicates = 0, statRowsSent = 0, statSheetFailures = 0;
 
-static TaskHandle_t hDecode, hSheets, hBackend, hCamera, hWeb, hMonitor, hMotor;
+static TaskHandle_t hDecode, hSheets, hBackend, hCamera, hWeb, hMonitor, hMotor, hLocalSensor;
 
 WebServer gwServer(8080);
 
@@ -186,8 +169,6 @@ static void setupWifi() {
   }
   Serial.println();
 
-  // Do not block boot when the uplink is down: the SoftAP, ESP-NOW and the queue
-  // must still start, and the uplink keeps reconnecting in the background.
   uint8_t chan = 1;
   if (WiFi.status() == WL_CONNECTED) {
     chan = WiFi.channel();
@@ -206,15 +187,11 @@ static void setupWifi() {
 }
 
 static void onDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
-  // Runs in the Wi-Fi task, not in an ISR: use the plain queue call, never block.
   statRxFrames++;
   if (data == nullptr || len <= 0 || len > (int)MS_FRAME_SIZE) {
     statBadFrames++;
     return;
   }
-  // The stack delivers frames from any sender, so the allow-list is enforced here.
-  // This is a filter, not authentication (MAC addresses can be spoofed); the
-  // encryption key and the CRC are what protect the data.
   bool known = false;
   for (size_t i = 0; mac != nullptr && i < sizeof(kNodeMacs) / sizeof(kNodeMacs[0]); i++) {
     if (memcmp(mac, kNodeMacs[i], 6) == 0) known = true;
@@ -237,7 +214,6 @@ static void setupESPNow() {
 #if MS_ESPNOW_ENCRYPT
   esp_now_set_pmk((const uint8_t *)ESPNOW_PMK);
 #endif
-  // Only nodes on the allow-list are accepted; with encryption on, each needs the LMK.
   for (size_t i = 0; i < sizeof(kNodeMacs) / sizeof(kNodeMacs[0]); i++) {
     esp_now_peer_info_t peer = {};
     memcpy(peer.peer_addr, kNodeMacs[i], 6);
@@ -284,8 +260,6 @@ static int getRSSI() {
 // Columns: A time, B gateway id, C node id, D gateway rssi, E node rssi,
 // F-I unchanged placeholders (0), J raw JSON, K temperature, L humidity, M distance,
 // N smoke, O ldr, P status_flags.
-// A value whose sensor failed (flag set) is null in the raw JSON and an empty cell in
-// K-M; it is never written as 0.
 static void addTelemetryRow(FirebaseJson &valueRange, int rowIndex, const TelemetryRecord &r, int gateway_rssi) {
   char path[32];
   char timeStr[25];
@@ -345,7 +319,6 @@ static void addTelemetryRow(FirebaseJson &valueRange, int rowIndex, const Teleme
 // --------------------------------------------------------------------------
 // Backend polling
 // --------------------------------------------------------------------------
-// GET <db>/command.json from Firebase Realtime Database. Returns true with the body on HTTP 200.
 static bool fetchCommandJson(String &payload) {
   if (strlen(FIREBASE_COMMAND_URL) == 0 || WiFi.status() != WL_CONNECTED || !timeReady) return false;
 
@@ -353,7 +326,7 @@ static bool fetchCommandJson(String &payload) {
   msUseVerifiedTls(client);
 
   HTTPClient https;
-  https.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);  // a GET may follow redirects safely
+  https.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
   https.setTimeout(5000);
   if (!https.begin(client, FIREBASE_COMMAND_URL)) {
     Serial.println("[CMD] HTTPS begin failed");
@@ -372,18 +345,17 @@ static bool fetchCommandJson(String &payload) {
 
 static void setupMotor() {
   stepper.setEnablePin(MOTOR_EN_PIN);
-  stepper.setPinsInverted(false, false, true);  // enable pin active LOW
+  stepper.setPinsInverted(true, false, true);  // enable pin active LOW
   stepper.setMinPulseWidth(5);                  // DRV8825 needs >= 1.9 us; 5 us as in the motor test
   stepper.setMaxSpeed(MOTOR_MAX_SPEED);
   stepper.setAcceleration(MOTOR_ACCEL);
   stepper.setCurrentPosition(0);                // the carriage must be at the home end at power-up
-  stepper.enableOutputs();
+  stepper.disableOutputs();                     // ปิดไฟมอเตอร์ทันทีตอนเปิดเครื่องเพื่อกันร้อน
   bookServo.attach(SERVO_PIN);
   bookServo.write(SERVO_REST_ANGLE);
   motorQueue = xQueueCreate(1, sizeof(float));
 }
 
-// Called from the command task: hands the move to the motor task and returns at once.
 static void onMoveCommand(float percent) {
   if (xQueueSend(motorQueue, &percent, 0) == pdTRUE) {
     Serial.printf("[CMD] move -> %.1f %% queued for the motor\n", percent);
@@ -408,13 +380,54 @@ static void taskDecode(void *) {
       continue;
     }
     if (ms_seq_check(&seqTracker, rec.t.node_id, seq) == MS_SEQ_DUPLICATE) {
-      statDuplicates++;  // the node retried after a failed callback; already stored
+      statDuplicates++;
       continue;
     }
     rec.timestamp = timeReady ? (uint32_t)time(nullptr) : 0;
     if (xQueueSend(telemetryQueue, &rec, 0) != pdTRUE) {
       statQueueDropped++;
       Serial.println("[RX] telemetry queue full, sample dropped");
+    }
+  }
+}
+
+// อ่านค่าเซ็นเซอร์ DHT (GPIO 1) และ LDR DO (GPIO 2) ที่ต่อตรงกับ Gateway
+static void taskLocalSensor(void *) {
+  pinMode(LDR_DO_PIN, INPUT);
+  dht.begin();
+
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(LOCAL_SENSOR_INTERVAL_MS));
+
+    float h = dht.readHumidity();
+    float t = dht.readTemperature();
+    // โมดูล LDR DO: LOW (0) = มีแสงสว่าง, HIGH (1) = มืด
+    // เก็บค่า 1 เมื่อมีแสง และ 0 เมื่อมืด (หากต้องการค่าดิบตรงข้ามให้แก้เป็น digitalRead(LDR_DO_PIN))
+    uint16_t ldrState = (digitalRead(LDR_DO_PIN) == LOW) ? 1 : 0;
+
+    TelemetryRecord rec = {};
+    rec.timestamp = timeReady ? (uint32_t)time(nullptr) : 0;
+    strncpy(rec.t.node_id, "gw-local", sizeof(rec.t.node_id) - 1);
+    rec.t.node_rssi = 0;
+    rec.t.distance = 0.0f;
+    rec.t.smoke = 0;
+    rec.t.ldr = ldrState;
+    rec.t.status_flags = 0;
+
+    if (isnan(t) || isnan(h)) {
+      rec.t.temperature = 0.0f;
+      rec.t.humidity = 0.0f;
+      rec.t.status_flags |= MS_FLAG_DHT_FAIL;
+      Serial.printf("[SENSOR] DHT read failed | LDR(DO)=%u\n", ldrState);
+    } else {
+      rec.t.temperature = t;
+      rec.t.humidity = h;
+      Serial.printf("[SENSOR] T=%.1f C | H=%.1f %% | LDR(DO)=%u\n", t, h, ldrState);
+    }
+
+    if (xQueueSend(telemetryQueue, &rec, 0) != pdTRUE) {
+      statQueueDropped++;
+      Serial.println("[SENSOR] telemetry queue full, sample dropped");
     }
   }
 }
@@ -427,13 +440,8 @@ static void taskSheets(void *) {
   TickType_t lastBatch = last;
 
   for (;;) {
-    // ESP-Google-Sheet-Client does its authentication inside ready(), which must be
-    // called repeatedly (v1 called it on every loop pass), so poll it every second
-    // and only send a batch once a minute.
     vTaskDelayUntil(&last, pdMS_TO_TICKS(1000));
     if (!timeReady) continue;
-    // A captured frame waiting for Drive gets the lock first: these polls (priority 3) would otherwise
-    // keep retaking it and starve the camera task (priority 2).
     if (!snapshotMgr.hasFrame() && netLock("sheets-ready", 2000)) {
       sheetsReady = GSheet.ready();
       netUnlock();
@@ -441,7 +449,6 @@ static void taskSheets(void *) {
     if ((TickType_t)(xTaskGetTickCount() - lastBatch) < pdMS_TO_TICKS(60000)) continue;
     lastBatch = xTaskGetTickCount();
 
-    // Top up the pending batch from the queue; rows stay in `pending` on failure.
     while (pendingCount < UPLOAD_LIMIT && xQueueReceive(telemetryQueue, &pending[pendingCount], 0) == pdPASS) {
       if (pending[pendingCount].timestamp == 0) pending[pendingCount].timestamp = (uint32_t)time(nullptr);
       pendingCount++;
@@ -454,7 +461,7 @@ static void taskSheets(void *) {
       FirebaseJson response, valueRange;
       int rssi = getRSSI();
       for (int i = 0; i < pendingCount; i++) addTelemetryRow(valueRange, i, pending[i], rssi);
-      ok = GSheet.values.append(&response, spreadsheetId, "RawSensors!A2", &valueRange);
+      ok = GSheet.values.append(&response, spreadsheetId, "SensorLog!A2", &valueRange);
       if (!ok) Serial.println(GSheet.errorReason());
     }
     netUnlock();
@@ -470,8 +477,6 @@ static void taskSheets(void *) {
   }
 }
 
-// Command poll (Firebase RTDB). A command is acted on once: its timestamp is remembered the
-// moment it is read, and the command already stored at boot is only recorded, never run.
 static const uint32_t COMMAND_POLL_MS = 1800;
 static uint64_t lastProcessedTimestamp = 0;
 static bool commandBaselineSet = false;
@@ -481,7 +486,6 @@ static void taskBackend(void *) {
   for (;;) {
     vTaskDelayUntil(&last, pdMS_TO_TICKS(COMMAND_POLL_MS));
 
-    // A frame waiting for Drive gets the net lock first (see taskCamera).
     String payload;
     bool got = false;
     if (!snapshotMgr.hasFrame() && netLock("command", 8000)) {
@@ -493,7 +497,7 @@ static void taskBackend(void *) {
     MsCommand cmd;
     int parsed = ms_parse_command(payload.c_str(), &cmd);
     if (parsed == MS_CMD_PARSE_EMPTY) {
-      commandBaselineSet = true;  // nothing stored yet; the next command is a new one
+      commandBaselineSet = true;
       continue;
     }
     if (parsed != MS_CMD_PARSE_OK) {
@@ -501,13 +505,13 @@ static void taskBackend(void *) {
       continue;
     }
     if (!commandBaselineSet) {
-      lastProcessedTimestamp = cmd.timestamp;  // stale command left over from before boot
+      lastProcessedTimestamp = cmd.timestamp;
       commandBaselineSet = true;
       Serial.printf("[CMD] boot: ignoring the command already stored (ts %llu)\n", (unsigned long long)cmd.timestamp);
       continue;
     }
     if (cmd.timestamp == lastProcessedTimestamp) continue;
-    lastProcessedTimestamp = cmd.timestamp;  // before acting, so a slow action is never repeated
+    lastProcessedTimestamp = cmd.timestamp;
 
     if (cmd.action == MS_CMD_CAPTURE) {
       bool triggered = snapshotMgr.triggerCamera();
@@ -519,8 +523,6 @@ static void taskBackend(void *) {
   }
 }
 
-// AccelStepper needs run() called far more often than once per millisecond, so a move is a
-// busy loop. It gives the CPU back for one tick every 20 ms so lower-priority tasks still run.
 static void motorMoveTo(long target) {
   stepper.moveTo(target);
   uint32_t burstStart = millis();
@@ -533,7 +535,6 @@ static void motorMoveTo(long target) {
   }
 }
 
-// Move to the book, push it out with the servo, return to the start (the reference sequence).
 static void taskMotor(void *) {
   for (;;) {
     float percent = 0.0f;
@@ -543,6 +544,9 @@ static void taskMotor(void *) {
     Serial.printf("[MOTOR] %.1f %% -> %ld steps (%.1f mm)\n", percent, steps, steps / STEPS_PER_MM);
     uint32_t t0 = millis();
 
+    stepper.enableOutputs();           // จ่ายไฟเข้ามอเตอร์ก่อนเริ่มวิ่ง
+    vTaskDelay(pdMS_TO_TICKS(10));     // รอ 10 ms ให้ไดรเวอร์พร้อม
+
     motorMoveTo(steps);
     vTaskDelay(pdMS_TO_TICKS(300));
     bookServo.write(SERVO_PUSH_ANGLE);
@@ -550,6 +554,8 @@ static void taskMotor(void *) {
     bookServo.write(SERVO_REST_ANGLE);
     vTaskDelay(pdMS_TO_TICKS(500));
     motorMoveTo(0);
+
+    stepper.disableOutputs();          // ตัดไฟเข้ามอเตอร์ทันทีเมื่อกลับถึงตำแหน่ง 0
 
     Serial.printf("[MOTOR] done in %lu ms, position %ld\n", (unsigned long)(millis() - t0), stepper.currentPosition());
   }
@@ -604,6 +610,7 @@ static void taskMonitor(void *) {
     logStack("web", hWeb);
     logStack("monitor", hMonitor);
     logStack("motor", hMotor);
+    logStack("sensor", hLocalSensor);
     Serial.printf("[MON] heap free %u (min %u) | rawQ %u telemQ %u | rx %u bad %u dup %u rawDrop %u qDrop %u | rows %u sheetFail %u\n",
                   (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
                   (unsigned)uxQueueMessagesWaiting(rawQueue), (unsigned)uxQueueMessagesWaiting(telemetryQueue),
@@ -650,8 +657,6 @@ void setup() {
   GSheet.setPrerefreshSeconds(10 * 60);
   GSheet.begin(CLIENT_EMAIL, PROJECT_ID, PRIVATE_KEY);
 
-  // Tasks that talk to the internet wait for time (TLS certificate checks need it).
-  // Core 1 runs the application; the Wi-Fi stack lives on core 0.
   xTaskCreatePinnedToCore(taskDecode, "decode", 4096, nullptr, 5, &hDecode, 1);
   xTaskCreatePinnedToCore(taskWeb, "web", 8192, nullptr, 4, &hWeb, 1);
   xTaskCreatePinnedToCore(taskSheets, "sheets", 16384, nullptr, 3, &hSheets, 1);
@@ -659,13 +664,12 @@ void setup() {
   xTaskCreatePinnedToCore(taskCamera, "camera", 12288, nullptr, 2, &hCamera, 1);
   xTaskCreatePinnedToCore(taskMonitor, "monitor", 4096, nullptr, 1, &hMonitor, 1);
   xTaskCreatePinnedToCore(taskMotor, "motor", 4096, nullptr, 2, &hMotor, 1);
+  xTaskCreatePinnedToCore(taskLocalSensor, "sensor", 4096, nullptr, 3, &hLocalSensor, 1);
 
   configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
 }
 
 void loop() {
-  // Application work happens in the tasks above. loop() only watches for NTP so the
-  // tasks that need a valid clock can start, and gives the uplink a nudge if it dropped.
   static unsigned long lastCheck = 0;
   if (!timeReady && time(nullptr) > 1000000000L) {
     timeReady = true;

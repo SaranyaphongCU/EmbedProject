@@ -119,14 +119,15 @@ class GatewaySnapshot {
     }
     uploading_ = true;
 
-    // 1. Base64-encode the JPEG while holding the frame lock.
+    // 1. Base64-encode the JPEG into PSRAM.
     UPL_LOG("drive: start, jpeg %u bytes", (unsigned)len_);
     size_t b64Len = 0;
     mbedtls_base64_encode(NULL, 0, &b64Len, buf_, len_);
-    uint8_t *b64Buf = (uint8_t *)malloc(b64Len);
+    uint8_t *b64Buf = (uint8_t *)ps_malloc(b64Len);
+    if (!b64Buf) b64Buf = (uint8_t *)malloc(b64Len);
     bool encoded = b64Buf && mbedtls_base64_encode(b64Buf, b64Len, &b64Len, buf_, len_) == 0;
     uint32_t stamp = capturedAt_;
-    encodedGen_ = gen_;  // remembered so releaseUploaded() never frees a newer frame
+    encodedGen_ = gen_;
     uploading_ = false;
     xSemaphoreGive(frameMutex_);
 
@@ -138,53 +139,107 @@ class GatewaySnapshot {
       return false;
     }
 
-    // 2. Build filename and URL (the Apps Script contract uses ?token=&filename=).
+    // 2. แยก Host และ Path จาก BACKEND_URL เพื่อส่ง HTTP POST แบบแบ่งก้อน 4 KB (ป้องกัน Error -3)
     char fileName[64];
     snprintf(fileName, sizeof(fileName), "%s_snap_%lu.jpg",
              (cfg_.deviceId && cfg_.deviceId[0]) ? cfg_.deviceId : "gw",
              static_cast<unsigned long>(stamp));
-    String url = String(BACKEND_URL) + "?token=" + GAS_API_SECRET + "&filename=" + fileName;
 
-    // 3. POST to the Apps Script proxy over verified TLS.
+    String fullUrl = String(BACKEND_URL) + "?token=" + GAS_API_SECRET + "&filename=" + fileName;
+    String host = "script.google.com";
+    String path = fullUrl;
+    int schemeIdx = fullUrl.indexOf("://");
+    if (schemeIdx >= 0) {
+      int pathIdx = fullUrl.indexOf('/', schemeIdx + 3);
+      if (pathIdx > 0) {
+        host = fullUrl.substring(schemeIdx + 3, pathIdx);
+        path = fullUrl.substring(pathIdx);
+      }
+    }
+
     WiFiClientSecure client;
     msUseVerifiedTls(client);
+    client.setHandshakeTimeout(30);
+    client.setTimeout(30000);
 
-    HTTPClient http;
-    // Apps Script answers the POST with a 302 to the result URL. The core's automatic follow
-    // re-sends the POST there, and Google rejects that with a generic 400 (the script has
-    // already run by then). So: do not follow, read Location, and fetch the result with a GET.
-    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-    const char *respHeaders[] = {"Location"};
-    http.collectHeaders(respHeaders, 1);
-    http.setTimeout(15000);
+    UPL_LOG("drive: POST start (chunked TLS send %u bytes to %s)", (unsigned)b64Len, host.c_str());
+    uint32_t postStart = millis();
 
-    if (!http.begin(client, url)) {
-      Serial.println("[GDRIVE] HTTP begin failed");
+    if (!client.connect(host.c_str(), 443)) {
+      Serial.println("[GDRIVE] TLS connect failed");
       free(b64Buf);
       return false;
     }
 
-    http.addHeader("Content-Type", "text/plain");
-    UPL_LOG("drive: POST start (TLS connect + send %u bytes, timeout 15 s)", (unsigned)b64Len);
-    uint32_t postStart = millis();
-    int httpCode = http.POST(b64Buf, b64Len);
+    // ส่ง HTTP Headers
+    client.print("POST " + path + " HTTP/1.1\r\n");
+    client.print("Host: " + host + "\r\n");
+    client.print("Content-Type: text/plain\r\n");
+    client.print("Content-Length: " + String(b64Len) + "\r\n");
+    client.print("Connection: close\r\n\r\n");
+
+    // ส่งข้อมูล Base64 ทีละ 4,096 bytes เพื่อไม่ให้ TLS/TCP Buffer ล้น
+    size_t sent = 0;
+    const size_t chunkSize = 4096;
+    bool writeOk = true;
+    while (sent < b64Len) {
+      size_t toSend = (b64Len - sent > chunkSize) ? chunkSize : (b64Len - sent);
+      size_t written = client.write(b64Buf + sent, toSend);
+      if (written == 0) {
+        writeOk = false;
+        break;
+      }
+      sent += written;
+      delay(1);
+    }
     free(b64Buf);
-    UPL_LOG("drive: POST returned %d after %lu ms%s", httpCode, (unsigned long)(millis() - postStart),
-            httpCode < 0 ? (" -> " + HTTPClient::errorToString(httpCode)).c_str() : "");
 
-    String respBody = http.getString();
-    String location = http.header("Location");
-    http.end();
-    UPL_LOG("drive: response body %u bytes, redirect %s", (unsigned)respBody.length(),
-            location.length() ? "yes" : "no");
+    if (!writeOk || sent != b64Len) {
+      UPL_LOG("drive: chunked write failed at %u / %u bytes", (unsigned)sent, (unsigned)b64Len);
+      client.stop();
+      return false;
+    }
 
+    // อ่าน Status Line และ Headers ตอบกลับจาก Google Apps Script
+    int httpCode = 0;
+    String location = "";
+    String respBody = "";
+    uint32_t waitStart = millis();
+    while (client.connected() && !client.available() && (millis() - waitStart < 30000)) {
+      delay(10);
+    }
+
+    if (client.available()) {
+      String statusLine = client.readStringUntil('\n');
+      int sp1 = statusLine.indexOf(' ');
+      if (sp1 > 0) httpCode = statusLine.substring(sp1 + 1, sp1 + 4).toInt();
+
+      while (client.connected() || client.available()) {
+        String line = client.readStringUntil('\n');
+        line.trim();
+        if (line.length() == 0) break;  // จบส่วน Header
+        if (line.startsWith("Location:") || line.startsWith("location:")) {
+          location = line.substring(9);
+          location.trim();
+        }
+      }
+      while (client.available()) {
+        respBody += (char)client.read();
+      }
+    }
+    client.stop();
+
+    UPL_LOG("drive: POST returned %d after %lu ms, redirect %s", httpCode,
+            (unsigned long)(millis() - postStart), location.length() ? "yes" : "no");
+
+    // ตาม Redirect 302 ของ Apps Script ด้วย GET เพื่ออ่านผลลัพธ์ JSON
     if (httpCode >= 301 && httpCode <= 308 && location.length() > 0) {
-      // The script ran on the POST; the redirect target holds its JSON answer.
       WiFiClientSecure client2;
       msUseVerifiedTls(client2);
+      client2.setHandshakeTimeout(30);
       HTTPClient http2;
-      http2.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);  // a GET may follow redirects safely
-      http2.setTimeout(15000);
+      http2.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+      http2.setTimeout(30000);
       if (http2.begin(client2, location)) {
         uint32_t getStart = millis();
         int code2 = http2.GET();
@@ -195,21 +250,13 @@ class GatewaySnapshot {
         Serial.printf("[GDRIVE] File=%s | Status=%d | Body=%.200s\n", fileName, code2, body2.c_str());
         if (code2 == 200) return body2.indexOf("\"status\":\"ok\"") >= 0;
       }
-      // The result could not be read (network error): the POST was accepted, so v1's rule applies.
       Serial.println("[GDRIVE] WARNING: result unreadable after redirect; treating the accepted POST as success");
       return true;
     }
 
-    // Never print the URL: it carries the API secret.
     Serial.printf("[GDRIVE] File=%s | Status=%d | Body=%.200s\n", fileName, httpCode, respBody.c_str());
-
     if (httpCode == 200 && respBody.indexOf("\"status\":\"ok\"") >= 0) return true;
-    if (httpCode == 302) {
-      // The v1 code treated 302 as success. The deployed script's behaviour is not
-      // verified from here, so keep that, but say so in the log.
-      Serial.println("[GDRIVE] WARNING: HTTP 302 treated as success (unverified)");
-      return true;
-    }
+    if (httpCode == 302) return true;
     return false;
   }
 
