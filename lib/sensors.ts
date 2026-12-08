@@ -1,11 +1,12 @@
+import { DEFAULT_API_BASE } from "./api";
+
 // Temperature and humidity sensors: settings, alert rules, Thai alert messages and the simulator.
 // Everything you may want to change is in the "settings" block at the top.
 
 // ---------- settings ----------
 // true  = readings are made up by the simulator below (no real sensor needed).
-// false = readings come from fetchReadings() at the bottom of this file. Wire that up first, or both
-//         sensors show as offline.
-export const USE_SIMULATED_SENSORS = true;
+// false = readings come from fetchReadings() at the bottom of this file (Google Apps Script backend).
+export const USE_SIMULATED_SENSORS = false;
 
 export type SensorId = "temp" | "humidity";
 export type SensorInfo = { id: SensorId; name: string };
@@ -125,10 +126,45 @@ export function toReading(id: SensorId, s: SimState, at: number): Reading {
 export const DEMO_HIGH_TARGET: Record<SensorId, number> = { temp: 34, humidity: 75 };
 
 // ---------- real sensors ----------
-// Used when USE_SIMULATED_SENSORS is false. Replace the body with a request that returns the latest reading of
-// each sensor, for example GET <apiBase>?action=get_readings -> [{ sensorId: "temp", value: 26.4, at: 1731650000000 },
+// Used when USE_SIMULATED_SENSORS is false. Normalizes the JSON array returned by
+// GET <apiBase>?action=get_readings -> [{ sensorId: "temp", value: 26.4, at: 1731650000000 },
 // { sensorId: "humidity", value: 52, at: 1731650000000 }].
-// Until then it returns nothing, so both sensors show as offline (which is true: nothing is reporting).
-export async function fetchReadings(): Promise<Reading[]> {
-  return [];
+export function normalizeReadings(raw: unknown): Reading[] {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { readings?: unknown }).readings)
+      ? (raw as { readings: unknown[] }).readings
+      : [];
+  const out: Reading[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as { sensorId?: unknown; value?: unknown; at?: unknown };
+    if (rec.sensorId !== "temp" && rec.sensorId !== "humidity") continue;
+    if (rec.value === "" || rec.value === null || rec.value === undefined) continue;
+    const value = Number(rec.value);
+    if (!Number.isFinite(value)) continue;
+    const at = typeof rec.at === "number" ? rec.at : typeof rec.at === "string" && rec.at.trim() ? Date.parse(rec.at) : NaN;
+    if (!Number.isFinite(at)) continue;
+    out.push({
+      sensorId: rec.sensorId,
+      value: rec.sensorId === "temp" ? round1(value) : Math.round(value),
+      at,
+    });
+  }
+  return out;
+}
+
+export async function fetchReadings(apiBase: string = DEFAULT_API_BASE): Promise<Reading[]> {
+  const base = apiBase.trim().replace(/\/$/, "");
+  if (!base) return [];
+  if (typeof location !== "undefined" && location.protocol === "https:" && /^http:\/\//i.test(base)) {
+    throw new Error("หน้าเว็บเป็น https แต่ที่อยู่ API เป็น http เบราว์เซอร์จะบล็อก ต้องใช้ https");
+  }
+  const res = await fetch(`${base}?action=get_readings`, {
+    method: "GET",
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`ดึงข้อมูลเซนเซอร์ไม่สำเร็จ (${res.status})`);
+  const raw: unknown = await res.json();
+  return normalizeReadings(raw);
 }
